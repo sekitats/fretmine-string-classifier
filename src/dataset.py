@@ -26,7 +26,7 @@ class DatasetConfig:
             recordings_root=pathlib.Path("data/recordings"),
             manifest_csv=pathlib.Path("data/dataset/manifest.csv"),
             use_aux_features=True,
-            stats_path=pathlib.Path("outputs/feats_stats.json"),
+            stats_path=pathlib.Path("outputs/feature_stats.json"),
         )
 
 
@@ -72,6 +72,7 @@ class StringDataset(Dataset):
             if p.exists():
                 self.index.append((p, y))
         self.stats = stats
+        # 統計ファイルの読み込み（新ファイル名のみ）
         if self.stats is None and self.cfg.stats_path is not None and self.cfg.stats_path.exists():
             try:
                 self.stats = json.loads(self.cfg.stats_path.read_text())

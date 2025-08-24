@@ -14,11 +14,19 @@ from dataset import DatasetConfig, StringDataset
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Compute dataset-wide mean/std from train split")
-    ap.add_argument("--out", type=str, default="outputs/feats_stats.json")
+    ap.add_argument("--out", type=str, default="outputs/feature_stats.json")
     args = ap.parse_args()
 
     ds_cfg = DatasetConfig.default()
-    full_ds = StringDataset(ds_cfg, split=None, stats=None)  # raw features
+    # 統計算出時は必ず"生の特徴量"を使うため、stats_path を無効化した設定を使う
+    ds_cfg_no_stats = DatasetConfig(
+        feats_root=ds_cfg.feats_root,
+        recordings_root=ds_cfg.recordings_root,
+        manifest_csv=ds_cfg.manifest_csv,
+        use_aux_features=ds_cfg.use_aux_features,
+        stats_path=None,
+    )
+    full_ds = StringDataset(ds_cfg_no_stats, split=None, stats=None)  # raw features only
     n_total = len(full_ds)
     if n_total == 0:
         raise ValueError("No samples found under outputs/feats. Run feature extraction first.")

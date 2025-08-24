@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--wav", type=str, required=True)
     ap.add_argument("--onnx", type=str, default="outputs/string_cls.onnx")
     ap.add_argument("--cfg", type=str, default="config/feature_config.json")
-    ap.add_argument("--stats", type=str, default="outputs/feats_stats.json")
+    ap.add_argument("--stats", type=str, default="outputs/feature_stats.json")
     ap.add_argument("--window_ms", type=float, default=128.0)
     ap.add_argument("--hop_ms", type=float, default=16.0)
     ap.add_argument("--use_cuda", action="store_true")
