@@ -23,12 +23,16 @@ class FeatureConfig:
     fmax: float
     power: float
     top_db: float
+    center: bool
     normalize: Dict[str, float | str]
 
     @staticmethod
     def load(path: str | pathlib.Path) -> "FeatureConfig":
         with open(path, "r") as fp:
             cfg = json.load(fp)
+        # backward compatibility: default center=False if missing
+        if "center" not in cfg:
+            cfg["center"] = False
         return FeatureConfig(**cfg)
 
 
@@ -52,7 +56,7 @@ def compute_logmel(y: np.ndarray, sr: int, cfg: FeatureConfig) -> np.ndarray:
         fmin=cfg.fmin,
         fmax=min(cfg.fmax, sr // 2 - 1),
         power=cfg.power,
-        center=True,
+        center=cfg.center,
         window="hann",
         pad_mode="reflect",
     )
@@ -60,23 +64,44 @@ def compute_logmel(y: np.ndarray, sr: int, cfg: FeatureConfig) -> np.ndarray:
     return mel_db.astype(np.float32)
 
 
-def compute_zcr(y: np.ndarray, frame_length: int, hop_length: int) -> np.ndarray:
-    z = librosa.feature.zero_crossing_rate(y=y, frame_length=frame_length, hop_length=hop_length)
+def compute_zcr(y: np.ndarray, frame_length: int, hop_length: int, *, center: bool = True) -> np.ndarray:
+    z = librosa.feature.zero_crossing_rate(
+        y=y,
+        frame_length=frame_length,
+        hop_length=hop_length,
+        center=center,
+    )
     return z[0].astype(np.float32)
 
 
-def compute_spectral_centroid(y: np.ndarray, sr: int, n_fft: int, hop_length: int) -> np.ndarray:
-    sc = librosa.feature.spectral_centroid(y=y, sr=sr, n_fft=n_fft, hop_length=hop_length)
+def compute_spectral_centroid(y: np.ndarray, sr: int, n_fft: int, hop_length: int, *, center: bool = True) -> np.ndarray:
+    sc = librosa.feature.spectral_centroid(
+        y=y,
+        sr=sr,
+        n_fft=n_fft,
+        hop_length=hop_length,
+        center=center,
+    )
     return sc[0].astype(np.float32)
 
 
-def compute_rms(y: np.ndarray, frame_length: int, hop_length: int) -> np.ndarray:
-    rms = librosa.feature.rms(y=y, frame_length=frame_length, hop_length=hop_length, center=True)
+def compute_rms(y: np.ndarray, frame_length: int, hop_length: int, *, center: bool = True) -> np.ndarray:
+    rms = librosa.feature.rms(
+        y=y,
+        frame_length=frame_length,
+        hop_length=hop_length,
+        center=center,
+    )
     return rms[0].astype(np.float32)
 
 
-def compute_attack_envelope(y: np.ndarray, sr: int, hop_length: int) -> np.ndarray:
-    onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop_length)
+def compute_attack_envelope(y: np.ndarray, sr: int, hop_length: int, *, center: bool = True) -> np.ndarray:
+    onset_env = librosa.onset.onset_strength(
+        y=y,
+        sr=sr,
+        hop_length=hop_length,
+        center=center,
+    )
     return onset_env.astype(np.float32)
 
 
@@ -101,10 +126,10 @@ def extract_features(
     y, sr = ensure_mono_resampled(y, sr, cfg.sample_rate)
 
     mel = compute_logmel(y, sr, cfg)  # (n_mels, T)
-    zcr = compute_zcr(y, frame_length=cfg.win_length, hop_length=cfg.hop_length)
-    sc = compute_spectral_centroid(y, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length)
-    rms = compute_rms(y, frame_length=cfg.win_length, hop_length=cfg.hop_length)
-    atk = compute_attack_envelope(y, sr=sr, hop_length=cfg.hop_length)
+    zcr = compute_zcr(y, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
+    sc = compute_spectral_centroid(y, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length, center=cfg.center)
+    rms = compute_rms(y, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
+    atk = compute_attack_envelope(y, sr=sr, hop_length=cfg.hop_length, center=cfg.center)
 
     T = mel.shape[1]
     zcr = time_align_vector(zcr, T)

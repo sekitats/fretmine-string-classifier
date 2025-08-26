@@ -9,6 +9,7 @@
   "fmax": 2000,
   "power": 2.0,
   "top_db": 80.0,
+  "center": false,
   "normalize": {
     "mode": "none",
     "eps": 1e-6

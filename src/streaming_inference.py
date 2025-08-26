@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--use_cuda", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="limit number of windows for benchmark")
     ap.add_argument("--warmup", type=int, default=3)
+    # removed debug option --dump_mel_t0_json
     args = ap.parse_args()
 
     cfg = FeatureConfig.load(args.cfg)
@@ -97,10 +98,10 @@ def main():
 
         t0 = time.perf_counter()
         mel = compute_logmel(wav_win, sr, cfg)  # (M, T)
-        zcr = compute_zcr(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length)
-        sc = compute_spectral_centroid(wav_win, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length)
-        rms = compute_rms(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length)
-        atk = compute_attack_envelope(wav_win, sr=sr, hop_length=cfg.hop_length)
+        zcr = compute_zcr(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
+        sc = compute_spectral_centroid(wav_win, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length, center=cfg.center)
+        rms = compute_rms(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
+        atk = compute_attack_envelope(wav_win, sr=sr, hop_length=cfg.hop_length, center=cfg.center)
 
         T = mel.shape[1]
         zcr = time_align_vector(zcr, T)
@@ -110,6 +111,8 @@ def main():
 
         aux = np.stack([zcr, sc, rms, atk], axis=0).astype(np.float32)
         mel, aux = normalize_with_stats(mel, aux, stats)
+
+        # debug dump removed
 
         feat_t = time.perf_counter() - t0
 
@@ -160,6 +163,8 @@ def main():
     }
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+    # debug dump removed
 
 
 if __name__ == "__main__":
