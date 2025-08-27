@@ -37,7 +37,7 @@ def compute_f0_to_cent_distance(f0: np.ndarray, tuning: Tuple[int, ...]) -> np.n
     freqs_cents = 1200 * np.log2(freqs / librosa.note_to_hz("C0"))
 
     # find min distance
-    cent_diff = np.abs(f0_cents - freqs_cents[np.newaxis, :, :])
+    cent_diff = np.abs(f0_cents[:, :, np.newaxis] - freqs_cents[np.newaxis, :, :])
     min_cent_diff = np.min(cent_diff, axis=1)  # (T, 6)
     
     # handle unvoiced frames

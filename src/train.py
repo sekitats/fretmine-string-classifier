@@ -11,8 +11,8 @@ import torch.nn as nn
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from torch.utils.data import random_split, DataLoader
-from dataset import DatasetConfig, make_dataloader, StringDataset, collate_fn
-from model import StringCNN, ModelConfig
+from .dataset import DatasetConfig, make_dataloader, StringDataset, collate_fn
+from .model import StringCNN, ModelConfig
 
 
 def spec_augment(mel: torch.Tensor, time_mask: int = 8, freq_mask: int = 8, p: float = 0.5) -> torch.Tensor:

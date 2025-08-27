@@ -10,12 +10,7 @@ from tqdm import tqdm
 import numpy as np
 
 
-# Ensure we can import sibling module `features.py` when running as a script
-CURRENT_DIR = pathlib.Path(__file__).resolve().parent
-if str(CURRENT_DIR) not in sys.path:
-    sys.path.insert(0, str(CURRENT_DIR))
-
-from features import extract_features  # noqa: E402
+from .features import extract_features
 
 
 def read_manifest(manifest_path: pathlib.Path) -> List[Dict[str, str]]:

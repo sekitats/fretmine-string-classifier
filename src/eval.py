@@ -10,8 +10,8 @@ import torch.nn as nn
 from torch.utils.data import random_split, DataLoader
 from sklearn.metrics import confusion_matrix, classification_report
 
-from dataset import DatasetConfig, StringDataset, collate_fn
-from model import StringCNN, ModelConfig
+from .dataset import DatasetConfig, StringDataset, collate_fn
+from .model import StringCNN, ModelConfig
 
 
 @torch.no_grad()

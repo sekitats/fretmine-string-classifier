@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch.utils.data import random_split
 
-from dataset import DatasetConfig, StringDataset
+from .dataset import DatasetConfig, StringDataset
 
 
 def main() -> None:

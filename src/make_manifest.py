@@ -37,7 +37,7 @@ for folder in root.glob("str*_*"):  # 例: str2_HRE_REG_NEC_STRONG_PICK
         })
 
 # CSV 出力
-out_path = root / "manifest.csv"
+out_path = pathlib.Path("data/dataset/manifest.csv")
 with open(out_path, "w", newline="") as fp:
     writer = csv.DictWriter(fp, fieldnames=rows[0].keys())
     writer.writeheader()
