@@ -28,7 +28,6 @@ class FeatureConfig:
     f0_fmax: float
     spectral_rolloff_percent: float
     wound_strings: List[bool]
-    normalize: Dict[str, float | str]
 
     @staticmethod
     def load(path: str | pathlib.Path) -> "FeatureConfig":
@@ -38,6 +37,8 @@ class FeatureConfig:
             cfg["center"] = False
         if "window_ms" in cfg:
             del cfg["window_ms"]
+        if "normalize" in cfg:
+            del cfg["normalize"] # no longer used
         return FeatureConfig(**cfg)
 
 

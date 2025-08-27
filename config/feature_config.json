@@ -10,10 +10,6 @@
   "power": 2.0,
   "top_db": 80.0,
   "center": false,
-  "normalize": {
-    "mode": "none",
-    "eps": 1e-6
-  },
   "f0_fmin": 70,
   "f0_fmax": 1500,
   "spectral_rolloff_percent": 0.9,
