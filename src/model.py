@@ -64,7 +64,7 @@ class StringCNN(nn.Module):
         )
 
     def forward(self, mel: torch.Tensor, aux: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # mel: [B, 1, 64, T], aux: [B, 4, T]
+        # mel: [B, 1, 64, T], aux: [B, 15, T]
         x = self.block1(mel)
         x = self.block2(x)
         x = self.block3(x)
