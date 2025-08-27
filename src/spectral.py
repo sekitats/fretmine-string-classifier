@@ -18,27 +18,32 @@ def compute_mel_spectrogram(S_power: np.ndarray, *, sr: int, n_mels: int, fmin: 
 
 def compute_harmonic_ratio(S_power: np.ndarray, f0: np.ndarray, freqs: np.ndarray) -> np.ndarray:
     """
-    Computes the ratio of the first harmonic (f0) to the second harmonic (2*f0).
+    Computes the ratio of the first harmonic (f0) to the second harmonic (2*f0)
+    by finding the peak power in a small window (+-50 cents) around the harmonic frequencies.
     """
     h1_h2_ratio = np.zeros_like(f0)
-    
+    # 50 cents is a ratio of 2**(50/1200)
+    cent_ratio = 2**(50 / 1200)
+
     for t, f in enumerate(f0):
         if f <= 0:
             continue
-            
-        h1_idx = np.argmin(np.abs(freqs - f))
-        h2_idx = np.argmin(np.abs(freqs - 2 * f))
-        
-        if h2_idx >= len(freqs):
-            h2_idx = len(freqs) - 1
-            
-        h1_power = S_power[h1_idx, t]
-        h2_power = S_power[h2_idx, t]
-        
+
+        # H1 window peak search
+        f1_min, f1_max = f / cent_ratio, f * cent_ratio
+        h1_indices = np.where((freqs >= f1_min) & (freqs <= f1_max))[0]
+        h1_power = np.max(S_power[h1_indices, t]) if h1_indices.size > 0 else 0.0
+
+        # H2 window peak search
+        f2_min, f2_max = (2 * f) / cent_ratio, (2 * f) * cent_ratio
+        h2_indices = np.where((freqs >= f2_min) & (freqs <= f2_max))[0]
+        h2_power = np.max(S_power[h2_indices, t]) if h2_indices.size > 0 else 0.0
+
         if h2_power > 1e-6:
             h1_h2_ratio[t] = h1_power / h2_power
-            
+
     return h1_h2_ratio.astype(np.float32)
+
 
 def compute_spectral_features(S_power: np.ndarray, *, sr: int, n_fft: int, hop_length: int, rolloff_percent: float) -> Tuple[np.ndarray, np.ndarray]:
     stft_freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
