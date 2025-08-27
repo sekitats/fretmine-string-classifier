@@ -85,23 +85,21 @@ class StringDataset(Dataset):
     def __getitem__(self, i: int):
         p, y = self.index[i]
         with np.load(p) as d:
-            mel = d["mel"].astype(np.float32)  # (M, T)
+            mel = d["mel_db"].astype(np.float32)  # (M, T)
             if self.cfg.use_aux_features:
-                aux = np.stack([
-                    d["zcr"], d["spec_centroid"], d["rms"], d["attack_env"],
-                ], axis=0).astype(np.float32)  # (4, T)
+                aux = d["aux"].astype(np.float32).T  # (T, 15) -> (15, T)
             else:
                 aux = None
 
-        # PyTorch 期待形状: (C, M, T)
+        # PyTorch 期待形状
         if self.stats is not None:
             eps = float(self.stats.get("eps", 1e-6))
-            m_mean = float(self.stats.get("mel_mean", 0.0))
-            m_std = float(self.stats.get("mel_std", 1.0))
+            m_mean = float(self.stats.get("mel_db_mean", 0.0))
+            m_std = float(self.stats.get("mel_db_std", 1.0))
             mel = (mel - m_mean) / max(m_std, eps)
             if aux is not None:
-                a_mean = np.asarray(self.stats.get("aux_mean", [0, 0, 0, 0]), dtype=np.float32)[:, None]
-                a_std = np.asarray(self.stats.get("aux_std", [1, 1, 1, 1]), dtype=np.float32)[:, None]
+                a_mean = np.asarray(self.stats.get("aux_mean"), dtype=np.float32)[:, None]
+                a_std = np.asarray(self.stats.get("aux_std"), dtype=np.float32)[:, None]
                 a_std = np.maximum(a_std, eps)
                 aux = (aux - a_mean) / a_std
 

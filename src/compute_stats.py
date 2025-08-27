@@ -42,9 +42,10 @@ def main() -> None:
     mel_sq_sum = 0.0
     mel_count = 0
 
-    aux_sum = np.zeros(4, dtype=np.float64)
-    aux_sq_sum = np.zeros(4, dtype=np.float64)
-    aux_count = np.zeros(4, dtype=np.int64)
+    aux_dim = 15
+    aux_sum = np.zeros(aux_dim, dtype=np.float64)
+    aux_sq_sum = np.zeros(aux_dim, dtype=np.float64)
+    aux_count = 0 # single counter is enough
 
     for idx in train_subset.indices if hasattr(train_subset, "indices") else range(len(train_subset)):
         # Access raw sample from full_ds
@@ -59,7 +60,7 @@ def main() -> None:
         mel_count += m.size
 
         if aux is not None:
-            a = aux.numpy()  # (4, T)
+            a = aux.numpy()  # (15, T)
             aux_sum += a.sum(axis=1)
             aux_sq_sum += (a * a).sum(axis=1)
             aux_count += a.shape[1]
@@ -68,13 +69,13 @@ def main() -> None:
     mel_var = mel_sq_sum / max(1, mel_count) - mel_mean * mel_mean
     mel_std = float(np.sqrt(max(1e-6, mel_var)))
 
-    aux_mean = aux_sum / np.maximum(1, aux_count)
-    aux_var = aux_sq_sum / np.maximum(1, aux_count) - aux_mean * aux_mean
+    aux_mean = aux_sum / max(1, aux_count)
+    aux_var = aux_sq_sum / max(1, aux_count) - aux_mean * aux_mean
     aux_std = np.sqrt(np.maximum(1e-6, aux_var))
 
     out = {
-        "mel_mean": float(mel_mean),
-        "mel_std": mel_std,
+        "mel_db_mean": float(mel_mean),
+        "mel_db_std": mel_std,
         "aux_mean": aux_mean.astype(float).tolist(),
         "aux_std": aux_std.astype(float).tolist(),
         "eps": 1e-6,

@@ -77,8 +77,8 @@ def main() -> None:
 
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            mel, stats = extract_features(str(wav_path), str(cfg_path))
-            np.savez_compressed(out_path, mel=mel, **stats)
+            mel_db, aux, f0 = extract_features(str(wav_path), str(cfg_path))
+            np.savez_compressed(out_path, mel_db=mel_db, aux=aux, f0=f0)
             processed += 1
             index_rows.append({**row, "npz_path": str(out_path)})
         except Exception as e:  # pragma: no cover

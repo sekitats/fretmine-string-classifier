@@ -1,20 +1,20 @@
 from __future__ import annotations
 
 import json
-import math
 import pathlib
 from dataclasses import dataclass
-from typing import Dict, Tuple, Optional
+from typing import Dict, List, Tuple
 
+import librosa
 import numpy as np
 import soundfile as sf
-import librosa
+
+from . import aux, f0 as f0_module, spectral, resample
 
 
 @dataclass(frozen=True)
 class FeatureConfig:
     sample_rate: int
-    window_ms: float
     n_fft: int
     hop_length: int
     win_length: int
@@ -24,134 +24,72 @@ class FeatureConfig:
     power: float
     top_db: float
     center: bool
+    f0_fmin: float
+    f0_fmax: float
+    spectral_rolloff_percent: float
+    wound_strings: List[bool]
     normalize: Dict[str, float | str]
 
     @staticmethod
     def load(path: str | pathlib.Path) -> "FeatureConfig":
         with open(path, "r") as fp:
             cfg = json.load(fp)
-        # backward compatibility: default center=False if missing
         if "center" not in cfg:
             cfg["center"] = False
+        if "window_ms" in cfg:
+            del cfg["window_ms"]
         return FeatureConfig(**cfg)
-
-
-def ensure_mono_resampled(y: np.ndarray, sr: int, target_sr: int) -> Tuple[np.ndarray, int]:
-    if y.ndim == 2:
-        y = np.mean(y, axis=1)
-    if sr != target_sr:
-        y = librosa.resample(y=y, orig_sr=sr, target_sr=target_sr, res_type="soxr_hq")
-        sr = target_sr
-    return y.astype(np.float32, copy=False), sr
-
-
-def compute_logmel(y: np.ndarray, sr: int, cfg: FeatureConfig) -> np.ndarray:
-    mel = librosa.feature.melspectrogram(
-        y=y,
-        sr=sr,
-        n_fft=cfg.n_fft,
-        hop_length=cfg.hop_length,
-        win_length=cfg.win_length,
-        n_mels=cfg.n_mels,
-        fmin=cfg.fmin,
-        fmax=min(cfg.fmax, sr // 2 - 1),
-        power=cfg.power,
-        center=cfg.center,
-        window="hann",
-        pad_mode="reflect",
-    )
-    mel_db = librosa.power_to_db(mel, ref=np.max, top_db=cfg.top_db)
-    return mel_db.astype(np.float32)
-
-
-def compute_zcr(y: np.ndarray, frame_length: int, hop_length: int, *, center: bool = True) -> np.ndarray:
-    z = librosa.feature.zero_crossing_rate(
-        y=y,
-        frame_length=frame_length,
-        hop_length=hop_length,
-        center=center,
-    )
-    return z[0].astype(np.float32)
-
-
-def compute_spectral_centroid(y: np.ndarray, sr: int, n_fft: int, hop_length: int, *, center: bool = True) -> np.ndarray:
-    sc = librosa.feature.spectral_centroid(
-        y=y,
-        sr=sr,
-        n_fft=n_fft,
-        hop_length=hop_length,
-        center=center,
-    )
-    return sc[0].astype(np.float32)
-
-
-def compute_rms(y: np.ndarray, frame_length: int, hop_length: int, *, center: bool = True) -> np.ndarray:
-    rms = librosa.feature.rms(
-        y=y,
-        frame_length=frame_length,
-        hop_length=hop_length,
-        center=center,
-    )
-    return rms[0].astype(np.float32)
-
-
-def compute_attack_envelope(y: np.ndarray, sr: int, hop_length: int, *, center: bool = True) -> np.ndarray:
-    onset_env = librosa.onset.onset_strength(
-        y=y,
-        sr=sr,
-        hop_length=hop_length,
-        center=center,
-    )
-    return onset_env.astype(np.float32)
-
-
-def time_align_vector(vec: np.ndarray, target_len: int) -> np.ndarray:
-    if vec.shape[0] == target_len:
-        return vec
-    return librosa.util.fix_length(vec, size=target_len)
-
-
-def normalize_per_sample(x: np.ndarray, eps: float) -> np.ndarray:
-    mean = np.mean(x, axis=None, keepdims=True)
-    std = np.std(x, axis=None, keepdims=True)
-    return (x - mean) / max(std, eps)
 
 
 def extract_features(
     wav_path: str | pathlib.Path,
     cfg_path: str | pathlib.Path = "config/feature_config.json",
-) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
+    tuning: Tuple[int, ...] = (40, 45, 50, 55, 59, 64),  # EADGBe standard
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Extracts log-mel spectrogram and auxiliary features based on the specification.
+    """
     cfg = FeatureConfig.load(cfg_path)
     y, sr = sf.read(str(wav_path), always_2d=False)
-    y, sr = ensure_mono_resampled(y, sr, cfg.sample_rate)
+    y, sr = resample.ensure_mono_resampled(y, sr, cfg.sample_rate)
 
-    mel = compute_logmel(y, sr, cfg)  # (n_mels, T)
-    zcr = compute_zcr(y, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
-    sc = compute_spectral_centroid(y, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length, center=cfg.center)
-    rms = compute_rms(y, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
-    atk = compute_attack_envelope(y, sr=sr, hop_length=cfg.hop_length, center=cfg.center)
+    # 1. f0
+    f0 = f0_module.compute_f0(y, sr, fmin=cfg.f0_fmin, fmax=cfg.f0_fmax,
+                              win_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
 
-    T = mel.shape[1]
-    zcr = time_align_vector(zcr, T)
-    sc = time_align_vector(sc, T)
-    rms = time_align_vector(rms, T)
-    atk = time_align_vector(atk, T)
+    # 2. Spectrograms
+    S_power = spectral.compute_power_spectrogram(y, n_fft=cfg.n_fft, hop_length=cfg.hop_length,
+                                                 win_length=cfg.win_length, center=cfg.center)
+    mel_db = spectral.compute_mel_spectrogram(S_power, sr=sr, n_mels=cfg.n_mels, fmin=cfg.fmin,
+                                              fmax=cfg.fmax, top_db=cfg.top_db)
 
-    if isinstance(cfg.normalize, dict) and cfg.normalize.get("mode") == "sample":
-        eps = float(cfg.normalize.get("eps", 1e-6))
-        mel = normalize_per_sample(mel, eps)
-        zcr = normalize_per_sample(zcr, eps)
-        sc = normalize_per_sample(sc, eps)
-        rms = normalize_per_sample(rms, eps)
-        atk = normalize_per_sample(atk, eps)
+    # 3. Align feature lengths
+    T = mel_db.shape[1]
+    f0 = librosa.util.fix_length(f0, size=T)
 
-    stats = {
-        "zcr": zcr,
-        "spec_centroid": sc,
-        "rms": rms,
-        "attack_env": atk,
-    }
-    return mel, stats
+    # 4. Auxiliary features
+    stft_freqs = librosa.fft_frequencies(sr=sr, n_fft=cfg.n_fft)
+    h1_h2_ratio = spectral.compute_harmonic_ratio(S_power, f0, stft_freqs)
+    
+    centroid, rolloff = spectral.compute_spectral_features(S_power, sr=sr, n_fft=cfg.n_fft,
+                                                          hop_length=cfg.hop_length,
+                                                          rolloff_percent=cfg.spectral_rolloff_percent)
+    centroid = librosa.util.fix_length(centroid, size=T)
+    rolloff = librosa.util.fix_length(rolloff, size=T)
+
+    f0_cent_dist = f0_module.compute_f0_to_cent_distance(f0, tuning=tuning)
+    wound_flags = np.tile(cfg.wound_strings, (T, 1)).astype(np.float32)
+
+    # 5. Build aux array
+    aux_features = aux.build_aux_features(
+        h1_h2_ratio=h1_h2_ratio,
+        spectral_centroid=centroid,
+        spectral_rolloff=rolloff,
+        f0_cent_dist=f0_cent_dist,
+        wound_flags=wound_flags,
+    )
+
+    return mel_db.astype(np.float32), aux_features, f0.astype(np.float32)
 
 
 if __name__ == "__main__":
@@ -165,27 +103,39 @@ if __name__ == "__main__":
     parser.add_argument("--show", action="store_true", help="Plot mel and features")
     args = parser.parse_args()
 
-    mel, stats = extract_features(args.wav, args.cfg)
-    print("mel:", mel.shape, mel.dtype)
-    for k, v in stats.items():
-        print(f"{k}: {v.shape} {v.dtype}")
+    mel_db, aux_features, f0 = extract_features(args.wav, args.cfg)
+
+    print("mel_db:", mel_db.shape, mel_db.dtype)
+    print("aux:", aux_features.shape, aux_features.dtype)
+    print("f0:", f0.shape, f0.dtype)
 
     if args.save_npz:
         out = pathlib.Path(args.save_npz)
         out.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(out, mel=mel, **stats)
+        np.savez_compressed(out, mel_db=mel_db, aux=aux_features, f0=f0)
         print(f"saved -> {out}")
 
     if args.show:
-        T = mel.shape[1]
-        fig, axes = plt.subplots(5, 1, figsize=(10, 10), sharex=True)
-        im = axes[0].imshow(mel, aspect="auto", origin="lower")
+        T = mel_db.shape[1]
+        fig, axes = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
+
+        im = axes[0].imshow(mel_db, aspect="auto", origin="lower", interpolation="none")
         axes[0].set_ylabel("mel")
         plt.colorbar(im, ax=axes[0])
-        axes[1].plot(stats["zcr"]) ; axes[1].set_ylabel("zcr")
-        axes[2].plot(stats["spec_centroid"]) ; axes[2].set_ylabel("centroid")
-        axes[3].plot(stats["rms"]) ; axes[3].set_ylabel("rms")
-        axes[4].plot(stats["attack_env"]) ; axes[4].set_ylabel("attack")
-        axes[4].set_xlabel("frames")
+
+        axes[1].plot(f0, label="f0", alpha=0.8)
+        axes[1].set_ylabel("f0 (Hz)")
+        axes[1].legend()
+
+        axes[2].plot(aux_features[:, 0], label="H1/H2", alpha=0.8)
+        axes[2].plot(aux_features[:, 1], label="Centroid", alpha=0.8)
+        axes[2].plot(aux_features[:, 2], label="Rolloff", alpha=0.8)
+        axes[2].set_ylabel("Spectral Features")
+        axes[2].legend()
+
+        axes[3].imshow(aux_features[:, 3:9].T, aspect="auto", origin="lower", interpolation="none")
+        axes[3].set_ylabel("Cent dist")
+        axes[3].set_xlabel("frames")
+
         plt.tight_layout()
         plt.show()

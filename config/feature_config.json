@@ -13,5 +13,9 @@
   "normalize": {
     "mode": "none",
     "eps": 1e-6
-  }
+  },
+  "f0_fmin": 70,
+  "f0_fmax": 1500,
+  "spectral_rolloff_percent": 0.9,
+  "wound_strings": [false, false, false, true, true, true]
 }

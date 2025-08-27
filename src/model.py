@@ -12,7 +12,7 @@ import torch.nn.functional as F
 class ModelConfig:
     num_classes: int = 6
     n_mels: int = 64
-    aux_dim: int = 4  # zcr, centroid, rms, attack
+    aux_dim: int = 15  # H1/H2, centroid, rolloff, f0_dist(6), wound(6)
     dropout: float = 0.2
 
 
