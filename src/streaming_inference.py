@@ -9,17 +9,19 @@ from typing import Dict, List, Tuple, Optional
 import numpy as np
 import soundfile as sf
 import onnxruntime as ort
+import librosa
 
-from features import (
-    FeatureConfig,
-    ensure_mono_resampled,
-    compute_logmel,
-    compute_zcr,
-    compute_spectral_centroid,
-    compute_rms,
-    compute_attack_envelope,
-    time_align_vector,
+# Import new modules directly
+from features import FeatureConfig
+from resample import ensure_mono_resampled
+from f0 import compute_f0, compute_f0_to_cent_distance
+from spectral import (
+    compute_power_spectrogram,
+    compute_mel_spectrogram,
+    compute_harmonic_ratio,
+    compute_spectral_features,
 )
+from aux import build_aux_features
 
 
 def load_stats(stats_path: Optional[str]) -> Optional[Dict[str, np.ndarray]]:
@@ -30,10 +32,10 @@ def load_stats(stats_path: Optional[str]) -> Optional[Dict[str, np.ndarray]]:
         return None
     obj = json.loads(p.read_text())
     stats = {
-        "mel_mean": float(obj.get("mel_mean", 0.0)),
-        "mel_std": float(obj.get("mel_std", 1.0)),
-        "aux_mean": np.asarray(obj.get("aux_mean", [0, 0, 0, 0]), dtype=np.float32),
-        "aux_std": np.asarray(obj.get("aux_std", [1, 1, 1, 1]), dtype=np.float32),
+        "mel_db_mean": float(obj.get("mel_db_mean", 0.0)),
+        "mel_db_std": float(obj.get("mel_db_std", 1.0)),
+        "aux_mean": np.asarray(obj.get("aux_mean"), dtype=np.float32),
+        "aux_std": np.asarray(obj.get("aux_std"), dtype=np.float32),
         "eps": float(obj.get("eps", 1e-6)),
     }
     return stats
@@ -43,7 +45,7 @@ def normalize_with_stats(mel: np.ndarray, aux: np.ndarray, stats: Optional[Dict[
     if stats is None:
         return mel, aux
     eps = float(stats.get("eps", 1e-6))
-    mel = (mel - float(stats["mel_mean"])) / max(float(stats["mel_std"]), eps)
+    mel = (mel - float(stats["mel_db_mean"])) / max(float(stats["mel_db_std"]), eps)
     if aux is not None:
         a_mean = stats["aux_mean"].reshape(-1, 1)
         a_std = np.maximum(stats["aux_std"].reshape(-1, 1), eps)
@@ -97,23 +99,47 @@ def main():
         wav_win = y[start : start + window_samples]
 
         t0 = time.perf_counter()
-        mel = compute_logmel(wav_win, sr, cfg)  # (M, T)
-        zcr = compute_zcr(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
-        sc = compute_spectral_centroid(wav_win, sr=sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length, center=cfg.center)
-        rms = compute_rms(wav_win, frame_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
-        atk = compute_attack_envelope(wav_win, sr=sr, hop_length=cfg.hop_length, center=cfg.center)
+        
+        # --- New feature extraction logic ---
+        # 1. f0
+        f0 = compute_f0(wav_win, sr, fmin=cfg.f0_fmin, fmax=cfg.f0_fmax,
+                        win_length=cfg.win_length, hop_length=cfg.hop_length, center=cfg.center)
 
-        T = mel.shape[1]
-        zcr = time_align_vector(zcr, T)
-        sc = time_align_vector(sc, T)
-        rms = time_align_vector(rms, T)
-        atk = time_align_vector(atk, T)
+        # 2. Spectrograms
+        S_power = compute_power_spectrogram(wav_win, n_fft=cfg.n_fft, hop_length=cfg.hop_length,
+                                            win_length=cfg.win_length, center=cfg.center)
+        mel_db = compute_mel_spectrogram(S_power, sr=sr, n_mels=cfg.n_mels, fmin=cfg.fmin,
+                                         fmax=cfg.fmax, top_db=cfg.top_db)
 
-        aux = np.stack([zcr, sc, rms, atk], axis=0).astype(np.float32)
-        mel, aux = normalize_with_stats(mel, aux, stats)
+        # 3. Align feature lengths
+        T = mel_db.shape[1]
+        f0 = librosa.util.fix_length(f0, size=T)
 
-        # debug dump removed
+        # 4. Auxiliary features
+        stft_freqs = librosa.fft_frequencies(sr=sr, n_fft=cfg.n_fft)
+        h1_h2_ratio = compute_harmonic_ratio(S_power, f0, stft_freqs)
+        
+        centroid, rolloff = compute_spectral_features(S_power, sr=sr, n_fft=cfg.n_fft,
+                                                      hop_length=cfg.hop_length,
+                                                      rolloff_percent=cfg.spectral_rolloff_percent)
+        centroid = librosa.util.fix_length(centroid, size=T)
+        rolloff = librosa.util.fix_length(rolloff, size=T)
 
+        f0_cent_dist = compute_f0_to_cent_distance(f0, tuning=(40, 45, 50, 55, 59, 64)) # Standard tuning
+        wound_flags = np.tile(cfg.wound_strings, (T, 1)).astype(np.float32)
+
+        # 5. Build and normalize aux array
+        aux = build_aux_features(
+            h1_h2_ratio=h1_h2_ratio,
+            spectral_centroid=centroid,
+            spectral_rolloff=rolloff,
+            f0_cent_dist=f0_cent_dist,
+            wound_flags=wound_flags,
+        ).T # (T, 15) -> (15, T)
+        
+        mel, aux = normalize_with_stats(mel_db, aux, stats)
+        # --- End of new logic ---
+        
         feat_t = time.perf_counter() - t0
 
         feed: Dict[str, np.ndarray] = {
