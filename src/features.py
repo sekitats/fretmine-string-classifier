@@ -81,6 +81,16 @@ def extract_features(
     f0_cent_dist = f0_module.compute_f0_to_cent_distance(f0, tuning=tuning)
     wound_flags = np.tile(cfg.wound_strings, (T, 1)).astype(np.float32)
 
+    # additional spectral features
+    eq_bands = spectral.compute_eq_features(S_power, sr=sr, n_fft=cfg.n_fft).T # (T, 5)
+    eq_bands = librosa.util.fix_length(eq_bands, size=T)
+
+    # RMS features
+    rms = librosa.feature.rms(S=S_power, frame_length=cfg.win_length, hop_length=cfg.hop_length)[0]
+    rms = librosa.util.fix_length(rms, size=T)
+    attack = np.gradient(rms)
+    attack = librosa.util.fix_length(attack, size=T)
+
     # 5. Build aux array
     aux_features = aux.build_aux_features(
         h1_h2_ratio=h1_h2_ratio,
@@ -88,6 +98,9 @@ def extract_features(
         spectral_rolloff=rolloff,
         f0_cent_dist=f0_cent_dist,
         wound_flags=wound_flags,
+        rms=rms,
+        attack=attack,
+        eq_bands=eq_bands,
     )
 
     return mel_db.astype(np.float32), aux_features, f0.astype(np.float32)

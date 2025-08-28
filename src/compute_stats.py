@@ -42,7 +42,7 @@ def main() -> None:
     mel_sq_sum = 0.0
     mel_count = 0
 
-    aux_dim = 15
+    aux_dim = 22
     aux_sum = np.zeros(aux_dim, dtype=np.float64)
     aux_sq_sum = np.zeros(aux_dim, dtype=np.float64)
     aux_count = 0 # single counter is enough
@@ -60,7 +60,7 @@ def main() -> None:
         mel_count += m.size
 
         if aux is not None:
-            a = aux.numpy()  # (15, T)
+            a = aux.numpy()  # (22, T)
             aux_sum += a.sum(axis=1)
             aux_sq_sum += (a * a).sum(axis=1)
             aux_count += a.shape[1]

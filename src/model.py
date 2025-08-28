@@ -12,7 +12,7 @@ import torch.nn.functional as F
 class ModelConfig:
     num_classes: int = 6
     n_mels: int = 64
-    aux_dim: int = 15  # H1/H2, centroid, rolloff, f0_dist(6), wound(6)
+    aux_dim: int = 22  # h1h2,centroid,rolloff, f0d(6),wound(6), rms,atk, eq(5)
     dropout: float = 0.2
 
 
@@ -64,7 +64,7 @@ class StringCNN(nn.Module):
         )
 
     def forward(self, mel: torch.Tensor, aux: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # mel: [B, 1, 64, T], aux: [B, 15, T]
+        # mel: [B, 1, 64, T], aux: [B, 22, T]
         x = self.block1(mel)
         x = self.block2(x)
         x = self.block3(x)

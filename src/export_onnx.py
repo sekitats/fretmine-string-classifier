@@ -27,7 +27,7 @@ def main():
     M = 64
     T = 80  # ダミー長
     mel = torch.randn(B, C, M, T)
-    aux = torch.randn(B, 15, T) if args.use_aux else None
+    aux = torch.randn(B, model.cfg.aux_dim, T) if args.use_aux else None
 
     input_names = ["mel"]
     dynamic_axes = {"mel": {0: "B", 3: "T"}}

@@ -50,3 +50,37 @@ def compute_spectral_features(S_power: np.ndarray, *, sr: int, n_fft: int, hop_l
     centroid = librosa.feature.spectral_centroid(S=S_power, sr=sr, n_fft=n_fft, hop_length=hop_length, freq=stft_freqs)[0]
     rolloff = librosa.feature.spectral_rolloff(S=S_power, sr=sr, n_fft=n_fft, hop_length=hop_length, freq=stft_freqs, roll_percent=rolloff_percent)[0]
     return centroid, rolloff
+
+
+def compute_eq_features(S_power: np.ndarray, *, sr: int, n_fft: int) -> np.ndarray:
+    """
+    Computes 5-band EQ features based on spec_aux20.md.
+    Returns array of shape (5, T)
+    """
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+
+    # Freq bands from user request
+    bands = {
+        "low": (60, 200),
+        "low-mid": (200, 400),
+        "mid": (400, 800),
+        "high-mid": (800, 2000),
+        "high": (2000, 6000),
+    }
+
+    T = S_power.shape[1]
+    eq_features = np.zeros((len(bands), T), dtype=np.float32)
+
+    band_indices = {
+        name: np.where((freqs >= fmin) & (freqs < fmax))[0]
+        for name, (fmin, fmax) in bands.items()
+    }
+
+    total_energy = np.sum(S_power, axis=0)
+    total_energy[total_energy < 1e-9] = 1e-9  # avoid division by zero
+
+    for i, name in enumerate(bands.keys()):
+        band_energy = np.sum(S_power[band_indices[name], :], axis=0)
+        eq_features[i, :] = band_energy / total_energy
+
+    return eq_features
