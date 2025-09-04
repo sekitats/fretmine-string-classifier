@@ -50,10 +50,18 @@ class StringDataset(Dataset):
       - mel_db: (M, T) float32
       - aux   : (C, T) float32  ※(C,T)で保存されている前提
     """
-    def __init__(self, cfg: DatasetConfig, split: Optional[str] = None, stats: Optional[Dict[str, object]] = None):
+    def __init__(
+        self,
+        cfg: DatasetConfig,
+        split: Optional[str] = None,
+        stats: Optional[Dict[str, object]] = None,
+        drop_aux_idx: Optional[list[int]] = None,
+    ):
         super().__init__()
         self.cfg = cfg
         self.rows = load_manifest(cfg.manifest_csv)
+        self.drop_aux_idx = set(drop_aux_idx) if drop_aux_idx else set()
+        self._keep_idx: Optional[list[int]] = None
 
         # 簡易split: 条件名でhash→8:1:1
         if split in {"train", "val", "test"}:
@@ -118,6 +126,11 @@ class StringDataset(Dataset):
                     a_std = np.maximum(a_std, eps)
                     aux = (aux - a_mean) / a_std
 
+        if aux is not None and self.drop_aux_idx:
+            if self._keep_idx is None:
+                self._keep_idx = [i for i in range(aux.shape[0]) if i not in self.drop_aux_idx]
+            aux = aux[self._keep_idx, :]
+
         # PyTorch tensors
         mel_tensor = torch.from_numpy(mel[None, ...])  # (1, M, T)
         aux_tensor = torch.from_numpy(aux) if aux is not None else None
@@ -158,8 +171,9 @@ def make_dataloader(
     num_workers: int = 0,
     pin_memory: bool = False,
     persistent_workers: bool = False,
+    drop_aux_idx: Optional[list[int]] = None,
 ):
-    ds = StringDataset(cfg, split=split)
+    ds = StringDataset(cfg, split=split, drop_aux_idx=drop_aux_idx)
     return DataLoader(
         ds,
         batch_size=batch_size,

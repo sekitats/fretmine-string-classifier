@@ -4,7 +4,8 @@ import argparse
 import pathlib
 import time
 import json
-from dataclasses import asdict, is_dataclass
+import logging
+from dataclasses import asdict, is_dataclass, replace
 from typing import Optional, Dict, Any
 from contextlib import nullcontext
 
@@ -121,7 +122,6 @@ def train_one_epoch(
     amp: bool,
     scaler: Optional[torch.cuda.amp.GradScaler] = None,
     clip_norm: Optional[float] = None,
-    drop_aux_idx: Optional[list[int]] = None,
 ):
     model.train()
     running_loss = 0.0
@@ -132,9 +132,6 @@ def train_one_epoch(
         mel = mel.to(device, non_blocking=True)
         y = y.to(device, non_blocking=True)
         if aux is not None:
-            if drop_aux_idx:
-                keep_idx = [i for i in range(aux.shape[1]) if i not in drop_aux_idx]
-                aux = aux[:, keep_idx, :]
             aux = aux.to(device, non_blocking=True)
         else:
             aux = None
@@ -169,7 +166,7 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]] = None, amp: bool = False):
+def evaluate(model, loader, criterion, device, amp: bool = False):
     model.eval()
     running_loss = 0.0
     correct = 0
@@ -178,9 +175,6 @@ def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]]
         mel = mel.to(device, non_blocking=True)
         y = y.to(device, non_blocking=True)
         if aux is not None:
-            if drop_aux_idx:
-                keep_idx = [i for i in range(aux.shape[1]) if i not in drop_aux_idx]
-                aux = aux[:, keep_idx, :]
             aux = aux.to(device, non_blocking=True)
         else:
             aux = None
@@ -200,6 +194,7 @@ def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]]
 # Main
 # -----------------------------
 def main():
+    logging.basicConfig(level=logging.INFO)
     ap = argparse.ArgumentParser()
     # I/O
     ap.add_argument("--out", type=str, default="outputs")
@@ -252,8 +247,26 @@ def main():
     nworkers = max(0, args.num_workers)
     persistent_workers = (not args.no_persistent_workers) and (nworkers > 0)
 
+    drop_aux_idx: list[int] = []
+    if args.drop_aux:
+        for g in args.drop_aux.split(","):
+            g = g.strip()
+            if not g:
+                continue
+            if g not in AUX_GROUPS:
+                raise ValueError(f"Unknown aux group: {g}")
+            drop_aux_idx.extend(AUX_GROUPS[g])
+    drop_aux_idx = sorted(set(drop_aux_idx))
+
+    total_aux = max(max(v) for v in AUX_GROUPS.values()) + 1
+    use_aux = (not args.no_aux) and (len(drop_aux_idx) < total_aux)
+    kept_idx = [i for i in range(total_aux) if i not in drop_aux_idx] if use_aux else []
+    logging.info(f"aux channels kept: {kept_idx} | dropped: {drop_aux_idx}")
+
     # Dataset / loaders (splitはdataset.pyのロジックに統一)
     ds_cfg = DatasetConfig.default()
+    if not use_aux:
+        ds_cfg = replace(ds_cfg, use_aux_features=False)
 
     train_loader = make_dataloader(
         ds_cfg,
@@ -263,6 +276,7 @@ def main():
         num_workers=nworkers,
         pin_memory=pin_memory,
         persistent_workers=persistent_workers,
+        drop_aux_idx=drop_aux_idx,
     )
     val_loader = make_dataloader(
         ds_cfg,
@@ -272,18 +286,12 @@ def main():
         num_workers=nworkers,
         pin_memory=pin_memory,
         persistent_workers=persistent_workers,
+        drop_aux_idx=drop_aux_idx,
     )
-
-    drop_aux_idx: list[int] = []
-    if args.drop_aux:
-        for g in args.drop_aux.split(","):
-            g = g.strip()
-            if g in AUX_GROUPS:
-                drop_aux_idx.extend(AUX_GROUPS[g])
 
     # Model
     model_cfg = ModelConfig()
-    model = StringCNN(model_cfg, use_aux=(not args.no_aux)).to(device)
+    model = StringCNN(model_cfg, use_aux=use_aux).to(device)
 
     # Class weights（簡潔に：train_loader 1周でカウント）
     num_classes = 6
@@ -344,14 +352,12 @@ def main():
             amp=args.amp,
             scaler=scaler,
             clip_norm=(args.clip if args.clip and args.clip > 0 else None),
-            drop_aux_idx=drop_aux_idx,
         )
         va_loss, va_acc = evaluate(
             model,
             val_loader,
             criterion,
             device,
-            drop_aux_idx=drop_aux_idx,
             amp=args.amp,
         )
         sched.step(va_loss)
@@ -397,13 +403,13 @@ def main():
             num_workers=nworkers,
             pin_memory=pin_memory,
             persistent_workers=persistent_workers,
+            drop_aux_idx=drop_aux_idx,
         )
         te_loss, te_acc = evaluate(
             model,
             test_loader,
             criterion,
             device,
-            drop_aux_idx=drop_aux_idx,
             amp=args.amp,
         )
         print(f"test  | loss {te_loss:.4f} acc {te_acc:.3f}")
