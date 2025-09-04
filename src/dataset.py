@@ -5,6 +5,7 @@ import pathlib
 from dataclasses import dataclass
 from typing import Dict, List, Tuple, Optional
 import json
+import hashlib
 
 import numpy as np
 import torch
@@ -65,7 +66,7 @@ class StringDataset(Dataset):
         # 簡易split: 条件名でhash→8:1:1
         if split in {"train", "val", "test"}:
             def assign_split(cond: str) -> str:
-                h = abs(hash(cond)) % 10
+                h = int(hashlib.md5(cond.encode("utf-8")).hexdigest(), 16) % 10
                 if h <= 7:
                     return "train"
                 elif h == 8:
