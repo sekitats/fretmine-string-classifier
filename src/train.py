@@ -3,19 +3,60 @@ from __future__ import annotations
 import argparse
 import pathlib
 import time
-from typing import Optional
 import json
+from dataclasses import asdict, is_dataclass
+from typing import Optional, Dict, Any
 
 import torch
 import torch.nn as nn
 from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.utils.data import DataLoader
 
-from torch.utils.data import random_split, DataLoader
-from .dataset import DatasetConfig, make_dataloader, StringDataset, collate_fn
+from .dataset import DatasetConfig, make_dataloader, collate_fn, StringDataset
 from .model import StringCNN, ModelConfig
 
 
-def spec_augment(mel: torch.Tensor, time_mask: int = 8, freq_mask: int = 8, p: float = 0.5) -> torch.Tensor:
+# -----------------------------
+# Utils
+# -----------------------------
+def maybe_to_dict(obj) -> Dict[str, Any]:
+    if obj is None:
+        return {}
+    if is_dataclass(obj):
+        return asdict(obj)
+    if hasattr(obj, "__dict__"):
+        # dataclassでなくてもシリアライズできる場合に備える
+        try:
+            json.dumps(obj.__dict__)
+            return obj.__dict__
+        except Exception:
+            pass
+    # 最後の手段：str化
+    return {"repr": repr(obj)}
+
+
+def set_seed(seed: Optional[int] = None) -> None:
+    if seed is None:
+        return
+    import random, numpy as np
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    # 再現性優先（必要なら速度重視に切替可）
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+
+# -----------------------------
+# SpecAugment
+# -----------------------------
+def spec_augment(
+    mel: torch.Tensor,
+    time_mask: int = 8,
+    freq_mask: int = 8,
+    p: float = 0.5,
+) -> torch.Tensor:
     # mel: [B, 1, M, T]
     if p <= 0:
         return mel
@@ -23,47 +64,85 @@ def spec_augment(mel: torch.Tensor, time_mask: int = 8, freq_mask: int = 8, p: f
         return mel
     B, _, M, T = mel.shape
     x = mel.clone()
-    # time mask（サンプル毎に安全な範囲で開始位置を計算）
+
+    # time mask
     max_t = max(1, min(time_mask, T))
     t = torch.randint(low=1, high=max_t + 1, size=(B,), device=mel.device)
     for i in range(B):
         ti = int(t[i].item())
         max_start = max(1, T - ti + 1)
         t0_i = int(torch.randint(low=0, high=max_start, size=(1,), device=mel.device).item())
-        x[i, :, :, t0_i:t0_i + ti] = 0
+        x[i, :, :, t0_i : t0_i + ti] = 0
 
-    # freq mask（サンプル毎に安全な範囲で開始位置を計算）
+    # freq mask
     max_f = max(1, min(freq_mask, M))
     f = torch.randint(low=1, high=max_f + 1, size=(B,), device=mel.device)
     for i in range(B):
         fi = int(f[i].item())
         max_start = max(1, M - fi + 1)
         f0_i = int(torch.randint(low=0, high=max_start, size=(1,), device=mel.device).item())
-        x[i, :, f0_i:f0_i + fi, :] = 0
+        x[i, :, f0_i : f0_i + fi, :] = 0
+
     return x
 
 
-def train_one_epoch(model, loader, criterion, optim, device, use_specaug: bool = True):
+# -----------------------------
+# Train / Eval
+# -----------------------------
+def train_one_epoch(
+    model,
+    loader,
+    criterion,
+    optim,
+    device,
+    *,
+    use_specaug: bool,
+    time_mask: int,
+    freq_mask: int,
+    specaug_p: float,
+    scaler: Optional[torch.cuda.amp.GradScaler] = None,
+    clip_norm: Optional[float] = None,
+):
     model.train()
     running_loss = 0.0
     correct = 0
     total = 0
+
+    amp_enabled = scaler is not None
+
     for mel, aux, y, lengths in loader:
-        mel = mel.to(device)
-        y = y.to(device)
-        aux = aux.to(device) if aux is not None else None
+        mel = mel.to(device, non_blocking=True)
+        y = y.to(device, non_blocking=True)
+        aux = aux.to(device, non_blocking=True) if aux is not None else None
+
         if use_specaug:
-            mel = spec_augment(mel, time_mask=8, freq_mask=8, p=0.5)
+            mel = spec_augment(mel, time_mask=time_mask, freq_mask=freq_mask, p=specaug_p)
+
         optim.zero_grad(set_to_none=True)
-        logits = model(mel, aux)
-        loss = criterion(logits, y)
-        loss.backward()
-        optim.step()
+
+        if amp_enabled:
+            with torch.cuda.amp.autocast():
+                logits = model(mel, aux)
+                loss = criterion(logits, y)
+            scaler.scale(loss).backward()
+            if clip_norm and clip_norm > 0:
+                scaler.unscale_(optim)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), clip_norm)
+            scaler.step(optim)
+            scaler.update()
+        else:
+            logits = model(mel, aux)
+            loss = criterion(logits, y)
+            loss.backward()
+            if clip_norm and clip_norm > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), clip_norm)
+            optim.step()
 
         running_loss += loss.item() * mel.size(0)
         pred = torch.argmax(logits, dim=1)
         correct += (pred == y).sum().item()
         total += y.size(0)
+
     return running_loss / max(total, 1), correct / max(total, 1)
 
 
@@ -74,9 +153,9 @@ def evaluate(model, loader, criterion, device):
     correct = 0
     total = 0
     for mel, aux, y, lengths in loader:
-        mel = mel.to(device)
-        y = y.to(device)
-        aux = aux.to(device) if aux is not None else None
+        mel = mel.to(device, non_blocking=True)
+        y = y.to(device, non_blocking=True)
+        aux = aux.to(device, non_blocking=True) if aux is not None else None
 
         logits = model(mel, aux)
         loss = criterion(logits, y)
@@ -88,83 +167,188 @@ def evaluate(model, loader, criterion, device):
     return running_loss / max(total, 1), correct / max(total, 1)
 
 
+# -----------------------------
+# Main
+# -----------------------------
 def main():
     ap = argparse.ArgumentParser()
+    # I/O
+    ap.add_argument("--out", type=str, default="outputs")
+    ap.add_argument("--cpu", action="store_true")
+
+    # Train settings
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--out", type=str, default="outputs")
-    ap.add_argument("--cpu", action="store_true")
+    ap.add_argument("--seed", type=int, default=42)
+
+    # Dataloader
+    ap.add_argument("--num_workers", type=int, default=4)
+    ap.add_argument("--no_pin_memory", action="store_true")
+    ap.add_argument("--no_persistent_workers", action="store_true")
+
+    # Features / model
     ap.add_argument("--no_aux", action="store_true")
+
+    # SpecAug
     ap.add_argument("--no_specaug", action="store_true")
+    ap.add_argument("--time_mask", type=int, default=8)
+    ap.add_argument("--freq_mask", type=int, default=8)
+    ap.add_argument("--specaug_p", type=float, default=0.5)
+
+    # Optimization extras
+    ap.add_argument("--amp", action="store_true")
+    ap.add_argument("--clip", type=float, default=0.0)  # 0=OFF
+    ap.add_argument("--early_stop_patience", type=int, default=0)  # 0=OFF
+
+    ap.add_argument("--drop_aux", type=str, default="",
+                help="Comma-separated list of aux groups to drop (e.g. 'rms,attack,eq5')")
+
     args = ap.parse_args()
+
+    set_seed(args.seed)
 
     out_root = pathlib.Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    device = torch.device("cpu" if args.cpu or not torch.cuda.is_available() else "cuda")
+    use_cuda = (not args.cpu) and torch.cuda.is_available()
+    device = torch.device("cuda" if use_cuda else "cpu")
 
+    # DataLoader params
+    pin_memory = (not args.no_pin_memory) and use_cuda
+    nworkers = max(0, args.num_workers)
+    persistent_workers = (not args.no_persistent_workers) and (nworkers > 0)
+
+    # Dataset / loaders (splitはdataset.pyのロジックに統一)
     ds_cfg = DatasetConfig.default()
-    full_ds = StringDataset(ds_cfg, split=None)
-    n_total = len(full_ds)
-    if n_total == 0:
-        raise ValueError("No samples found. Run feature extraction first or check feats_root/manifest path.")
 
-    n_train = max(1, int(n_total * 0.8))
-    n_val = max(1, n_total - n_train)
-    if n_train + n_val > n_total:
-        n_val = n_total - n_train
-    if n_val == 0:
-        # 1件しかない等の極端なケースでは同じデータで検証
-        train_subset = full_ds
-        val_subset = full_ds
-    else:
-        generator = torch.Generator().manual_seed(42)
-        train_subset, val_subset = random_split(full_ds, [n_train, n_val], generator=generator)
+    train_loader = make_dataloader(
+        ds_cfg,
+        split="train",
+        batch_size=args.batch,
+        shuffle=True,
+        num_workers=nworkers,
+    )
+    val_loader = make_dataloader(
+        ds_cfg,
+        split="val",
+        batch_size=args.batch,
+        shuffle=False,
+        num_workers=nworkers,
+    )
 
-    train_loader = DataLoader(train_subset, batch_size=args.batch, shuffle=True, num_workers=0, collate_fn=collate_fn)
-    val_loader = DataLoader(val_subset, batch_size=args.batch, shuffle=False, num_workers=0, collate_fn=collate_fn)
+    # Model
+    model_cfg = ModelConfig()
+    model = StringCNN(model_cfg, use_aux=(not args.no_aux)).to(device)
 
-    model = StringCNN(ModelConfig(), use_aux=not args.no_aux).to(device)
-
-    # class weights (from current train subset distribution)
-    # compute once
-    class_counts = torch.zeros(6, dtype=torch.float32)
+    # Class weights（簡潔に：train_loader 1周でカウント）
+    num_classes = 6
+    class_counts = torch.zeros(num_classes, dtype=torch.float64)
     for _, _, y, _ in train_loader:
-        for c in range(6):
-            class_counts[c] += (y == c).sum()
+        for c in range(num_classes):
+            class_counts[c] += (y == c).sum().item()
     class_counts = torch.clamp(class_counts, min=1.0)
-    weights = (class_counts.sum() / class_counts).to(device)
-    weights = weights / weights.mean()
+    weights = (class_counts.sum() / class_counts).to(torch.float32)
+    weights = (weights / weights.mean()).to(device)
 
     criterion = nn.CrossEntropyLoss(weight=weights)
     optim = torch.optim.Adam(model.parameters(), lr=args.lr)
     sched = ReduceLROnPlateau(optim, mode="min", factor=0.5, patience=3)
 
-    best_val = float("inf")
-    best_path = out_root / "ckpt.pt"
+    scaler = torch.cuda.amp.GradScaler() if (use_cuda and args.amp) else None
 
+    best_val = float("inf")
+    best_acc = 0.0
+    best_epoch = 0
+    early_stop_counter = 0
+
+    best_ckpt_path = out_root / "best.ckpt"
+    last_ckpt_path = out_root / "last.ckpt"
+
+    def save_ckpt(path: pathlib.Path, epoch: int, val_loss: float, val_acc: float, is_best: bool):
+        payload = {
+            "model_state": model.state_dict(),
+            "optimizer_state": optim.state_dict(),
+            "scheduler_state": sched.state_dict(),
+            "epoch": epoch,
+            "val_loss": val_loss,
+            "val_acc": val_acc,
+            "is_best": is_best,
+            "class_weights": weights.detach().cpu(),
+            "args": vars(args),
+            "model_config": maybe_to_dict(model_cfg),
+            "dataset_config": maybe_to_dict(ds_cfg),
+        }
+        torch.save(payload, path)
+
+    # -----------------------------
+    # Training loop
+    # -----------------------------
     for epoch in range(1, args.epochs + 1):
         t0 = time.time()
-        tr_loss, tr_acc = train_one_epoch(model, train_loader, criterion, optim, device, use_specaug=(not args.no_specaug))
+
+        tr_loss, tr_acc = train_one_epoch(
+            model,
+            train_loader,
+            criterion,
+            optim,
+            device,
+            use_specaug=(not args.no_specaug),
+            time_mask=args.time_mask,
+            freq_mask=args.freq_mask,
+            specaug_p=args.specaug_p,
+            scaler=scaler,
+            clip_norm=(args.clip if args.clip and args.clip > 0 else None),
+        )
         va_loss, va_acc = evaluate(model, val_loader, criterion, device)
         sched.step(va_loss)
         dt = time.time() - t0
 
-        print(f"epoch {epoch:03d} | train loss {tr_loss:.4f} acc {tr_acc:.3f} | val loss {va_loss:.4f} acc {va_acc:.3f} | {dt:.1f}s")
+        print(
+            f"epoch {epoch:03d} | "
+            f"train loss {tr_loss:.4f} acc {tr_acc:.3f} | "
+            f"val loss {va_loss:.4f} acc {va_acc:.3f} | {dt:.1f}s"
+        )
 
+        # save last.ckpt every epoch
+        save_ckpt(last_ckpt_path, epoch, va_loss, va_acc, is_best=False)
+
+        # save best.ckpt
         if va_loss < best_val:
             best_val = va_loss
-            torch.save({
-                "model_state": model.state_dict(),
-                "epoch": epoch,
-                "val_loss": va_loss,
-                "val_acc": va_acc,
-            }, best_path)
+            best_acc = va_acc
+            best_epoch = epoch
+            save_ckpt(best_ckpt_path, epoch, va_loss, va_acc, is_best=True)
+            early_stop_counter = 0
+        else:
+            early_stop_counter += 1
 
-    print(f"done. best ckpt -> {best_path}")
+        # Early stopping
+        if args.early_stop_patience > 0 and early_stop_counter >= args.early_stop_patience:
+            print(f"Early stop at epoch {epoch} (no improvement for {early_stop_counter} epochs).")
+            break
+
+    print(f"done. best epoch={best_epoch} val_loss={best_val:.4f} acc={best_acc:.3f}")
+    print(f"best -> {best_ckpt_path}")
+    print(f"last -> {last_ckpt_path}")
+
+    # -----------------------------
+    # Final test evaluation
+    # -----------------------------
+    try:
+        test_loader = make_dataloader(
+            ds_cfg,
+            split="test",
+            batch_size=args.batch,
+            shuffle=False,
+            num_workers=nworkers,
+        )
+        te_loss, te_acc = evaluate(model, test_loader, criterion, device)
+        print(f"test  | loss {te_loss:.4f} acc {te_acc:.3f}")
+    except Exception as e:
+        # test split が未整備でも落ちないように
+        print(f"[warn] test evaluation skipped: {e}")
 
 
 if __name__ == "__main__":
     main()
-

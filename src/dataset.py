@@ -45,6 +45,11 @@ def feats_npz_path(feats_root: pathlib.Path, relpath: str) -> pathlib.Path:
 
 
 class StringDataset(Dataset):
+    """
+    .npz 仕様:
+      - mel_db: (M, T) float32
+      - aux   : (C, T) float32  ※(C,T)で保存されている前提
+    """
     def __init__(self, cfg: DatasetConfig, split: Optional[str] = None, stats: Optional[Dict[str, object]] = None):
         super().__init__()
         self.cfg = cfg
@@ -71,8 +76,9 @@ class StringDataset(Dataset):
             p = feats_npz_path(cfg.feats_root, rel)
             if p.exists():
                 self.index.append((p, y))
-        self.stats = stats
+
         # 統計ファイルの読み込み（新ファイル名のみ）
+        self.stats = stats
         if self.stats is None and self.cfg.stats_path is not None and self.cfg.stats_path.exists():
             try:
                 self.stats = json.loads(self.cfg.stats_path.read_text())
@@ -86,24 +92,34 @@ class StringDataset(Dataset):
         p, y = self.index[i]
         with np.load(p) as d:
             mel = d["mel_db"].astype(np.float32)  # (M, T)
-            if self.cfg.use_aux_features:
-                aux = d["aux"].astype(np.float32).T  # (T, 15) -> (15, T)
+            if self.cfg.use_aux_features and "aux" in d:
+                aux = d["aux"].astype(np.float32) # (C, T)  ← 転置しない
             else:
                 aux = None
 
         # PyTorch 期待形状
         if self.stats is not None:
             eps = float(self.stats.get("eps", 1e-6))
+
+            # mel: 全ビンまとめ（スカラー mean/std）
             m_mean = float(self.stats.get("mel_db_mean", 0.0))
             m_std = float(self.stats.get("mel_db_std", 1.0))
             mel = (mel - m_mean) / max(m_std, eps)
-            if aux is not None:
-                a_mean = np.asarray(self.stats.get("aux_mean"), dtype=np.float32)[:, None]
-                a_std = np.asarray(self.stats.get("aux_std"), dtype=np.float32)[:, None]
-                a_std = np.maximum(a_std, eps)
-                aux = (aux - a_mean) / a_std
 
-        mel_tensor = torch.from_numpy(mel[None, ...])
+            # aux: チャネルごと        
+            if aux is not None:
+                aux_mean = self.stats.get("aux_mean", None)
+                aux_std = self.stats.get("aux_std", None)
+                if aux_mean is not None and aux_std is not None and len(aux_mean) > 0 and len(aux_std) > 0:
+                    a_mean = np.asarray(aux_mean, dtype=np.float32).reshape(-1, 1)  # (C,1)
+                    a_std = np.asarray(aux_std, dtype=np.float32).reshape(-1, 1)    # (C,1)
+                    if a_mean.shape[0] != aux.shape[0]:
+                        raise ValueError(f"aux channel mismatch: stats {a_mean.shape[0]} vs data {aux.shape[0]}")
+                    a_std = np.maximum(a_std, eps)
+                    aux = (aux - a_mean) / a_std
+
+        # PyTorch tensors
+        mel_tensor = torch.from_numpy(mel[None, ...])  # (1, M, T)
         aux_tensor = torch.from_numpy(aux) if aux is not None else None
         y_tensor = torch.tensor(y, dtype=torch.long)
         return mel_tensor, aux_tensor, y_tensor
@@ -118,7 +134,7 @@ def collate_fn(batch):
     mel_pad = torch.zeros((len(mels), C, M, T_max), dtype=mels[0].dtype)
     aux_pad = None
     if auxs[0] is not None:
-        A = auxs[0].shape[0]
+        A = auxs[0].shape[0]  # channels
         aux_pad = torch.zeros((len(auxs), A, T_max), dtype=auxs[0].dtype)
 
     lengths = []
@@ -137,7 +153,13 @@ def collate_fn(batch):
 def make_dataloader(cfg: DatasetConfig, split: Optional[str], batch_size: int = 32, shuffle: bool = True,
                     num_workers: int = 0):
     ds = StringDataset(cfg, split=split)
-    return DataLoader(ds, batch_size=batch_size, shuffle=shuffle if split == "train" else False,
-                      num_workers=num_workers, collate_fn=collate_fn, drop_last=False)
+    return DataLoader(
+        ds, 
+        batch_size=batch_size, 
+        shuffle=(shuffle if split == "train" else False),
+        num_workers=num_workers, 
+        collate_fn=collate_fn, 
+        drop_last=False,
+    )
 
 

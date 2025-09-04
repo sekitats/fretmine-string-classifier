@@ -18,6 +18,8 @@ done. processed=600, skipped=0, failed=0 -> outputs/feats/index.csv
 
 `outputs/feats/` に `.npz` 形式のファイルが出力される
 
+`.npz` は未正規化の生データ
+
 ##ステップ 2: 統計を再計算（学習用）
 
 先ほど生成された `outputs/feats/index.csv` を元に統計計算が実行され、
@@ -35,6 +37,19 @@ python -m src.train --epochs 40 --batch 32
 ```
 
 `outputs/ckpt.pt` が出力される
+
+新版
+
+```
+python -m src.train \
+  --epochs 60 --early_stop_patience 8 \
+  --batch 32 --lr 1e-3 \
+  --clip 1.0 --seed 42 \
+  --num_workers 2 \
+  --time_mask 8 --freq_mask 8 --specaug_p 0.5
+```
+
+`best.ckpt`, `last.ckpt` が出力される
 
 ## ステップ 4: バリデーション評価（レポート出力）
 

@@ -12,7 +12,7 @@ import onnxruntime as ort
 import librosa
 
 # Import new modules directly
-from .features import FeatureConfig
+from .features_v0 import FeatureConfig
 from .resample import ensure_mono_resampled
 from .f0 import compute_f0, compute_f0_to_cent_distance
 from .spectral import (
@@ -21,7 +21,7 @@ from .spectral import (
     compute_harmonic_ratio,
     compute_spectral_features,
 )
-from .aux import build_aux_features
+from .features.builder import build_aux_features
 
 
 def load_stats(stats_path: Optional[str]) -> Optional[Dict[str, np.ndarray]]:

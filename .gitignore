@@ -32,7 +32,9 @@ env/
 
 # Project artifacts
 outputs/
+data/dataset/
 data/recordings/
+
 
 # Model files
 *.pt

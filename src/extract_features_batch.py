@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-import sys
 import pathlib
+import tempfile
 from typing import Dict, List, Tuple
 
 from tqdm import tqdm
 import numpy as np
-
 
 from .features import extract_features
 
@@ -26,6 +25,15 @@ def to_npz_path(out_root: pathlib.Path, relpath: str) -> pathlib.Path:
     rel = pathlib.Path(relpath)
     npz_rel = rel.with_suffix(".npz")
     return out_root / npz_rel
+
+
+def save_npz_atomic(out_path: pathlib.Path, **arrays) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # 同一ディレクトリ内にテンポラリを書いてから置換
+    with tempfile.NamedTemporaryFile("wb", delete=False, dir=str(out_path.parent)) as tf:
+        np.savez_compressed(tf, **arrays)
+        tmp_name = tf.name
+    pathlib.Path(tmp_name).replace(out_path)
 
 
 def main() -> None:
@@ -50,10 +58,9 @@ def main() -> None:
         rows = rows[: args.limit]
 
     processed = 0
-    skipped = 0
+    skipped_existing = 0
+    skipped_missing = 0
     failed: List[Tuple[str, str]] = []
-
-    index_rows: List[Dict[str, str]] = []
 
     for row in tqdm(rows, desc="extract", unit="file"):
         relpath = row.get("relpath", "").strip()
@@ -64,31 +71,43 @@ def main() -> None:
         wav_path = recordings_root / relpath
         out_path = to_npz_path(out_root, relpath)
 
+        # 音源が無ければスキップ
+        if not wav_path.exists():
+            skipped_missing += 1
+            continue
+
+        # 既存ファイルは基本スキップ（--overwrite で上書き）
         if out_path.exists() and not args.overwrite:
-            skipped += 1
-            # still track index
-            index_rows.append({**row, "npz_path": str(out_path)})
+            skipped_existing += 1
             continue
 
         try:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
             mel_db, aux, f0 = extract_features(str(wav_path), str(cfg_path))
-            np.savez_compressed(out_path, mel_db=mel_db, aux=aux, f0=f0)
+
+            # 最低限のshape検証（mel:(M,T), aux:(C,T), f0:(T,)）
+            if mel_db.ndim != 2:
+                raise ValueError(f"mel_db must be 2D (M,T), got {mel_db.shape}")
+            if aux is not None:
+                if aux.ndim != 2:
+                    raise ValueError(f"aux must be 2D (C,T), got {aux.shape}")
+                if aux.shape[1] != mel_db.shape[1]:
+                    raise ValueError(f"T mismatch: mel T={mel_db.shape[1]} vs aux T={aux.shape[1]}")
+            if f0 is not None:
+                f0 = np.asarray(f0).reshape(-1)
+                if f0.shape[0] != mel_db.shape[1]:
+                    raise ValueError(f"T mismatch: mel T={mel_db.shape[1]} vs f0 T={f0.shape[0]}")
+
+            save_npz_atomic(out_path, mel_db=mel_db, aux=aux, f0=f0)
             processed += 1
-            index_rows.append({**row, "npz_path": str(out_path)})
+
         except Exception as e:  # pragma: no cover
             failed.append((str(wav_path), repr(e)))
 
-    # write index csv next to out_root
-    index_csv = out_root / "index.csv"
-    if index_rows:
-        fieldnames = list(index_rows[0].keys())
-        with open(index_csv, "w", newline="") as fp:
-            writer = csv.DictWriter(fp, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(index_rows)
-
-    print(f"done. processed={processed}, skipped={skipped}, failed={len(failed)} -> {index_csv}")
+    # サマリ（index.csv の出力は廃止）
+    print(
+        f"done. processed={processed}, skipped_existing={skipped_existing}, "
+        f"skipped_missing={skipped_missing}, failed={len(failed)}"
+    )
     if failed:
         print("failures (first 5):")
         for p, msg in failed[:5]:
@@ -97,5 +116,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-

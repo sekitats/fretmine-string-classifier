@@ -14,7 +14,7 @@ import torch
 from sklearn.metrics import accuracy_score, confusion_matrix
 
 from dataset import DatasetConfig, StringDataset
-from features import (
+from src.features_v0 import (
     FeatureConfig,
     ensure_mono_resampled,
     compute_logmel,
