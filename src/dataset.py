@@ -55,13 +55,12 @@ class StringDataset(Dataset):
         cfg: DatasetConfig,
         split: Optional[str] = None,
         stats: Optional[Dict[str, object]] = None,
-        drop_aux_idx: Optional[list[int]] = None,
+        drop_aux_idx: Optional[List[int]] = None,
     ):
         super().__init__()
         self.cfg = cfg
         self.rows = load_manifest(cfg.manifest_csv)
-        self.drop_aux_idx = set(drop_aux_idx) if drop_aux_idx else set()
-        self._keep_idx: Optional[list[int]] = None
+        self.drop_aux_idx = set(drop_aux_idx or [])
 
         # 簡易split: 条件名でhash→8:1:1
         if split in {"train", "val", "test"}:
@@ -101,35 +100,39 @@ class StringDataset(Dataset):
         with np.load(p) as d:
             mel = d["mel_db"].astype(np.float32)  # (M, T)
             if self.cfg.use_aux_features and "aux" in d:
-                aux = d["aux"].astype(np.float32) # (C, T)  ← 転置しない
+                aux = d["aux"].astype(np.float32)  # (C, T)  ← 転置しない
             else:
                 aux = None
 
+        keep_idx: Optional[List[int]] = None
+        if aux is not None:
+            keep_idx = [j for j in range(aux.shape[0]) if j not in self.drop_aux_idx]
+            aux = aux[keep_idx, :]
+
         # PyTorch 期待形状
         if self.stats is not None:
-            eps = float(self.stats.get("eps", 1e-6))
+            eps = 1e-6
 
             # mel: 全ビンまとめ（スカラー mean/std）
             m_mean = float(self.stats.get("mel_db_mean", 0.0))
             m_std = float(self.stats.get("mel_db_std", 1.0))
             mel = (mel - m_mean) / max(m_std, eps)
 
-            # aux: チャネルごと        
+            # aux: チャネルごと
             if aux is not None:
                 aux_mean = self.stats.get("aux_mean", None)
                 aux_std = self.stats.get("aux_std", None)
                 if aux_mean is not None and aux_std is not None and len(aux_mean) > 0 and len(aux_std) > 0:
-                    a_mean = np.asarray(aux_mean, dtype=np.float32).reshape(-1, 1)  # (C,1)
-                    a_std = np.asarray(aux_std, dtype=np.float32).reshape(-1, 1)    # (C,1)
+                    a_mean = np.asarray(aux_mean, dtype=np.float32).reshape(-1, 1)
+                    a_std = np.asarray(aux_std, dtype=np.float32).reshape(-1, 1)
+                    a_mean = a_mean[keep_idx, :]
+                    a_std = a_std[keep_idx, :]
                     if a_mean.shape[0] != aux.shape[0]:
-                        raise ValueError(f"aux channel mismatch: stats {a_mean.shape[0]} vs data {aux.shape[0]}")
+                        raise ValueError(
+                            f"aux channel mismatch: stats {a_mean.shape[0]} vs data {aux.shape[0]}"
+                        )
                     a_std = np.maximum(a_std, eps)
                     aux = (aux - a_mean) / a_std
-
-        if aux is not None and self.drop_aux_idx:
-            if self._keep_idx is None:
-                self._keep_idx = [i for i in range(aux.shape[0]) if i not in self.drop_aux_idx]
-            aux = aux[self._keep_idx, :]
 
         # PyTorch tensors
         mel_tensor = torch.from_numpy(mel[None, ...])  # (1, M, T)
@@ -171,7 +174,7 @@ def make_dataloader(
     num_workers: int = 0,
     pin_memory: bool = False,
     persistent_workers: bool = False,
-    drop_aux_idx: Optional[list[int]] = None,
+    drop_aux_idx: Optional[List[int]] = None,
 ):
     ds = StringDataset(cfg, split=split, drop_aux_idx=drop_aux_idx)
     return DataLoader(
