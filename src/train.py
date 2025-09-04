@@ -225,8 +225,25 @@ def main():
     ap.add_argument("--clip", type=float, default=0.0)  # 0=OFF
     ap.add_argument("--early_stop_patience", type=int, default=0)  # 0=OFF
 
-    ap.add_argument("--drop_aux", type=str, default="",
-                help="Comma-separated list of aux groups to drop (e.g. 'rms,attack,eq5')")
+    def _parse_drop_aux(value: str) -> list[str]:
+        groups: list[str] = []
+        if not value:
+            return groups
+        for g in value.split(","):
+            g = g.strip()
+            if not g:
+                continue
+            if g not in AUX_GROUPS:
+                raise argparse.ArgumentTypeError(f"Unknown aux group: {g}")
+            groups.append(g)
+        return groups
+
+    ap.add_argument(
+        "--drop_aux",
+        type=_parse_drop_aux,
+        default=[],
+        help="Comma-separated list of aux groups to drop (e.g. 'rms,attack,eq5')",
+    )
 
     args = ap.parse_args()
 
@@ -248,19 +265,20 @@ def main():
     persistent_workers = (not args.no_persistent_workers) and (nworkers > 0)
 
     drop_aux_idx: list[int] = []
-    if args.drop_aux:
-        for g in args.drop_aux.split(","):
-            g = g.strip()
-            if not g:
-                continue
-            if g not in AUX_GROUPS:
-                raise ValueError(f"Unknown aux group: {g}")
-            drop_aux_idx.extend(AUX_GROUPS[g])
+    for g in args.drop_aux:
+        drop_aux_idx.extend(AUX_GROUPS[g])
     drop_aux_idx = sorted(set(drop_aux_idx))
 
     total_aux = max(max(v) for v in AUX_GROUPS.values()) + 1
     use_aux = (not args.no_aux) and (len(drop_aux_idx) < total_aux)
     kept_idx = [i for i in range(total_aux) if i not in drop_aux_idx] if use_aux else []
+
+    if args.drop_aux:
+        logging.info(f"dropped aux groups: {args.drop_aux}")
+    else:
+        logging.info("all auxiliary channels are kept")
+    logging.info(f"number of kept aux channels: {len(kept_idx)}")
+
     logging.info(f"aux channels kept: {kept_idx} | dropped: {drop_aux_idx}")
 
     # Dataset / loaders (splitはdataset.pyのロジックに統一)
