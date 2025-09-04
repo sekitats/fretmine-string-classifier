@@ -1,0 +1,52 @@
+(.venv) ➜  fretmine-string-classifier git:(main) ✗ PYTORCH_ENABLE_MPS_FALLBACK=1 \
+python -m src.train \
+  --epochs 60 --early_stop_patience 8 \
+  --batch 64 --lr 1e-3 \
+  --amp --clip 1.0 --seed 42 \
+  --num_workers 2 --no_pin_memory \
+  --time_mask 8 --freq_mask 8 --specaug_p 0.5 --no_aux
+len train/val/test = 325 125 150
+epoch 001 | train loss 1.7641 acc 0.218 | val loss 1.7830 acc 0.240 | 2.8s
+epoch 002 | train loss 1.6445 acc 0.311 | val loss 1.7807 acc 0.216 | 0.9s
+epoch 003 | train loss 1.5714 acc 0.372 | val loss 1.6903 acc 0.312 | 0.8s
+epoch 004 | train loss 1.4745 acc 0.452 | val loss 1.6690 acc 0.312 | 1.0s
+epoch 005 | train loss 1.3581 acc 0.535 | val loss 1.5088 acc 0.488 | 0.9s
+epoch 006 | train loss 1.2500 acc 0.591 | val loss 1.3926 acc 0.432 | 0.8s
+epoch 007 | train loss 1.1440 acc 0.646 | val loss 1.3107 acc 0.520 | 0.7s
+epoch 008 | train loss 1.0755 acc 0.655 | val loss 1.1778 acc 0.496 | 1.7s
+epoch 009 | train loss 1.0148 acc 0.677 | val loss 1.1191 acc 0.504 | 0.8s
+epoch 010 | train loss 1.0048 acc 0.640 | val loss 1.1080 acc 0.504 | 0.9s
+epoch 011 | train loss 0.9288 acc 0.671 | val loss 1.4290 acc 0.416 | 0.7s
+epoch 012 | train loss 0.8964 acc 0.714 | val loss 1.1337 acc 0.432 | 0.8s
+epoch 013 | train loss 0.8257 acc 0.711 | val loss 1.6480 acc 0.360 | 0.9s
+epoch 014 | train loss 0.8732 acc 0.717 | val loss 1.2195 acc 0.552 | 1.3s
+epoch 015 | train loss 0.7539 acc 0.775 | val loss 0.9950 acc 0.520 | 0.9s
+epoch 016 | train loss 0.7270 acc 0.815 | val loss 1.2333 acc 0.528 | 1.3s
+epoch 017 | train loss 0.7361 acc 0.769 | val loss 1.3141 acc 0.520 | 0.7s
+epoch 018 | train loss 0.7875 acc 0.778 | val loss 1.2679 acc 0.520 | 1.0s
+epoch 019 | train loss 0.7020 acc 0.797 | val loss 0.8894 acc 0.576 | 0.8s
+epoch 020 | train loss 0.6754 acc 0.788 | val loss 0.9177 acc 0.632 | 0.7s
+epoch 021 | train loss 0.6706 acc 0.797 | val loss 1.0497 acc 0.608 | 0.8s
+epoch 022 | train loss 0.6341 acc 0.825 | val loss 1.0648 acc 0.440 | 0.8s
+epoch 023 | train loss 0.6433 acc 0.800 | val loss 1.1602 acc 0.552 | 0.9s
+epoch 024 | train loss 0.5671 acc 0.818 | val loss 0.8442 acc 0.656 | 0.7s
+epoch 025 | train loss 0.6185 acc 0.840 | val loss 0.8309 acc 0.584 | 0.9s
+epoch 026 | train loss 0.5694 acc 0.846 | val loss 0.7903 acc 0.648 | 1.9s
+epoch 027 | train loss 0.5683 acc 0.865 | val loss 0.7961 acc 0.640 | 1.8s
+epoch 028 | train loss 0.5353 acc 0.886 | val loss 0.8824 acc 0.624 | 0.9s
+epoch 029 | train loss 0.5651 acc 0.852 | val loss 1.0345 acc 0.624 | 1.0s
+epoch 030 | train loss 0.5484 acc 0.843 | val loss 0.8550 acc 0.608 | 1.0s
+epoch 031 | train loss 0.4609 acc 0.920 | val loss 0.7820 acc 0.672 | 0.7s
+epoch 032 | train loss 0.4903 acc 0.902 | val loss 0.8296 acc 0.696 | 0.8s
+epoch 033 | train loss 0.5177 acc 0.883 | val loss 0.9406 acc 0.632 | 0.8s
+epoch 034 | train loss 0.4798 acc 0.898 | val loss 0.8930 acc 0.656 | 1.1s
+epoch 035 | train loss 0.4919 acc 0.892 | val loss 0.8754 acc 0.688 | 1.1s
+epoch 036 | train loss 0.4789 acc 0.895 | val loss 0.8241 acc 0.632 | 0.8s
+epoch 037 | train loss 0.4742 acc 0.889 | val loss 0.8188 acc 0.608 | 0.8s
+epoch 038 | train loss 0.4893 acc 0.908 | val loss 0.7940 acc 0.632 | 0.9s
+epoch 039 | train loss 0.4583 acc 0.920 | val loss 0.8234 acc 0.616 | 1.0s
+Early stop at epoch 39 (no improvement for 8 epochs).
+done. best epoch=31 val_loss=0.7820 acc=0.672
+best -> outputs/best.ckpt
+last -> outputs/last.ckpt
+test  | loss 0.9214 acc 0.620
