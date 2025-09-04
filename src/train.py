@@ -15,6 +15,16 @@ from torch.utils.data import DataLoader
 from .dataset import DatasetConfig, make_dataloader, collate_fn, StringDataset
 from .model import StringCNN, ModelConfig
 
+AUX_GROUPS = {
+    "rms": list(range(0, 1)),
+    "attack": list(range(1, 2)),
+    "harm16": list(range(2, 18)),
+    "spec4": list(range(18, 22)),
+    "f0dist6": list(range(22, 28)),
+    "wound6": list(range(28, 34)),
+    "eq5": list(range(34, 39)),
+}
+
 
 # -----------------------------
 # Utils
@@ -102,6 +112,7 @@ def train_one_epoch(
     specaug_p: float,
     scaler: Optional[torch.cuda.amp.GradScaler] = None,
     clip_norm: Optional[float] = None,
+    drop_aux_idx: Optional[list[int]] = None,
 ):
     model.train()
     running_loss = 0.0
@@ -113,7 +124,13 @@ def train_one_epoch(
     for mel, aux, y, lengths in loader:
         mel = mel.to(device, non_blocking=True)
         y = y.to(device, non_blocking=True)
-        aux = aux.to(device, non_blocking=True) if aux is not None else None
+        if aux is not None:
+            if drop_aux_idx:
+                keep_idx = [i for i in range(aux.shape[1]) if i not in drop_aux_idx]
+                aux = aux[:, keep_idx, :]
+            aux = aux.to(device, non_blocking=True)
+        else:
+            aux = None
 
         if use_specaug:
             mel = spec_augment(mel, time_mask=time_mask, freq_mask=freq_mask, p=specaug_p)
@@ -147,7 +164,7 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device):
+def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]] = None):
     model.eval()
     running_loss = 0.0
     correct = 0
@@ -155,7 +172,13 @@ def evaluate(model, loader, criterion, device):
     for mel, aux, y, lengths in loader:
         mel = mel.to(device, non_blocking=True)
         y = y.to(device, non_blocking=True)
-        aux = aux.to(device, non_blocking=True) if aux is not None else None
+        if aux is not None:
+            if drop_aux_idx:
+                keep_idx = [i for i in range(aux.shape[1]) if i not in drop_aux_idx]
+                aux = aux[:, keep_idx, :]
+            aux = aux.to(device, non_blocking=True)
+        else:
+            aux = None
 
         logits = model(mel, aux)
         loss = criterion(logits, y)
@@ -237,6 +260,13 @@ def main():
         num_workers=nworkers,
     )
 
+    drop_aux_idx: list[int] = []
+    if args.drop_aux:
+        for g in args.drop_aux.split(","):
+            g = g.strip()
+            if g in AUX_GROUPS:
+                drop_aux_idx.extend(AUX_GROUPS[g])
+
     # Model
     model_cfg = ModelConfig()
     model = StringCNN(model_cfg, use_aux=(not args.no_aux)).to(device)
@@ -299,8 +329,9 @@ def main():
             specaug_p=args.specaug_p,
             scaler=scaler,
             clip_norm=(args.clip if args.clip and args.clip > 0 else None),
+            drop_aux_idx=drop_aux_idx,
         )
-        va_loss, va_acc = evaluate(model, val_loader, criterion, device)
+        va_loss, va_acc = evaluate(model, val_loader, criterion, device, drop_aux_idx=drop_aux_idx)
         sched.step(va_loss)
         dt = time.time() - t0
 
@@ -343,7 +374,7 @@ def main():
             shuffle=False,
             num_workers=nworkers,
         )
-        te_loss, te_acc = evaluate(model, test_loader, criterion, device)
+        te_loss, te_acc = evaluate(model, test_loader, criterion, device, drop_aux_idx=drop_aux_idx)
         print(f"test  | loss {te_loss:.4f} acc {te_acc:.3f}")
     except Exception as e:
         # test split が未整備でも落ちないように
