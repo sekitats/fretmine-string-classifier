@@ -51,6 +51,29 @@ python -m src.train \
 
 `best.ckpt`, `last.ckpt` が出力される
 
+### M1/M2（MPS）で速めに回す
+
+```bash
+PYTORCH_ENABLE_MPS_FALLBACK=1 \
+python -m src.train \
+  --epochs 60 --early_stop_patience 8 \
+  --batch 64 --lr 1e-3 \
+  --amp --clip 1.0 --seed 42 \
+  --num_workers 2 --no_pin_memory \
+  --time_mask 8 --freq_mask 8 --specaug_p 0.5
+```
+
+### CPUで堅実に
+
+```bash
+python -m src.train \
+  --epochs 60 --early_stop_patience 8 \
+  --batch 32 --lr 1e-3 \
+  --clip 1.0 --seed 42 \
+  --num_workers 2 --no_pin_memory --no_persistent_workers \
+  --time_mask 8 --freq_mask 8 --specaug_p 0.5
+```
+
 ## ステップ 4: バリデーション評価（レポート出力）
 
 ```

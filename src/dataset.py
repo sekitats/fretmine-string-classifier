@@ -150,16 +150,25 @@ def collate_fn(batch):
     return mel_pad, aux_pad, y_tensor, lengths_tensor
 
 
-def make_dataloader(cfg: DatasetConfig, split: Optional[str], batch_size: int = 32, shuffle: bool = True,
-                    num_workers: int = 0):
+def make_dataloader(
+    cfg: DatasetConfig,
+    split: Optional[str],
+    batch_size: int = 32,
+    shuffle: bool = True,
+    num_workers: int = 0,
+    pin_memory: bool = False,
+    persistent_workers: bool = False,
+):
     ds = StringDataset(cfg, split=split)
     return DataLoader(
-        ds, 
-        batch_size=batch_size, 
+        ds,
+        batch_size=batch_size,
         shuffle=(shuffle if split == "train" else False),
-        num_workers=num_workers, 
-        collate_fn=collate_fn, 
+        num_workers=num_workers,
+        collate_fn=collate_fn,
         drop_last=False,
+        pin_memory=pin_memory,
+        persistent_workers=persistent_workers,
     )
 
 

@@ -6,13 +6,13 @@ import time
 import json
 from dataclasses import asdict, is_dataclass
 from typing import Optional, Dict, Any
+from contextlib import nullcontext
 
 import torch
 import torch.nn as nn
 from torch.optim.lr_scheduler import ReduceLROnPlateau
-from torch.utils.data import DataLoader
 
-from .dataset import DatasetConfig, make_dataloader, collate_fn, StringDataset
+from .dataset import DatasetConfig, make_dataloader
 from .model import StringCNN, ModelConfig
 
 AUX_GROUPS = {
@@ -56,6 +56,14 @@ def set_seed(seed: Optional[int] = None) -> None:
     # 再現性優先（必要なら速度重視に切替可）
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
+
+
+def amp_context(device, enabled: bool):
+    if not enabled:
+        return nullcontext()
+    if device.type == "cuda":
+        return torch.cuda.amp.autocast()
+    return torch.autocast(device_type=device.type, dtype=torch.float16)
 
 
 # -----------------------------
@@ -110,6 +118,7 @@ def train_one_epoch(
     time_mask: int,
     freq_mask: int,
     specaug_p: float,
+    amp: bool,
     scaler: Optional[torch.cuda.amp.GradScaler] = None,
     clip_norm: Optional[float] = None,
     drop_aux_idx: Optional[list[int]] = None,
@@ -118,8 +127,6 @@ def train_one_epoch(
     running_loss = 0.0
     correct = 0
     total = 0
-
-    amp_enabled = scaler is not None
 
     for mel, aux, y, lengths in loader:
         mel = mel.to(device, non_blocking=True)
@@ -137,10 +144,10 @@ def train_one_epoch(
 
         optim.zero_grad(set_to_none=True)
 
-        if amp_enabled:
-            with torch.cuda.amp.autocast():
-                logits = model(mel, aux)
-                loss = criterion(logits, y)
+        with amp_context(device, amp):
+            logits = model(mel, aux)
+            loss = criterion(logits, y)
+        if scaler is not None:
             scaler.scale(loss).backward()
             if clip_norm and clip_norm > 0:
                 scaler.unscale_(optim)
@@ -148,8 +155,6 @@ def train_one_epoch(
             scaler.step(optim)
             scaler.update()
         else:
-            logits = model(mel, aux)
-            loss = criterion(logits, y)
             loss.backward()
             if clip_norm and clip_norm > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), clip_norm)
@@ -164,7 +169,7 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]] = None):
+def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]] = None, amp: bool = False):
     model.eval()
     running_loss = 0.0
     correct = 0
@@ -180,8 +185,9 @@ def evaluate(model, loader, criterion, device, drop_aux_idx: Optional[list[int]]
         else:
             aux = None
 
-        logits = model(mel, aux)
-        loss = criterion(logits, y)
+        with amp_context(device, amp):
+            logits = model(mel, aux)
+            loss = criterion(logits, y)
 
         running_loss += loss.item() * mel.size(0)
         pred = torch.argmax(logits, dim=1)
@@ -234,11 +240,15 @@ def main():
     out_root = pathlib.Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    use_cuda = (not args.cpu) and torch.cuda.is_available()
-    device = torch.device("cuda" if use_cuda else "cpu")
+    if (not args.cpu) and torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif (not args.cpu) and torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
 
     # DataLoader params
-    pin_memory = (not args.no_pin_memory) and use_cuda
+    pin_memory = (device.type == "cuda") and (not args.no_pin_memory)
     nworkers = max(0, args.num_workers)
     persistent_workers = (not args.no_persistent_workers) and (nworkers > 0)
 
@@ -251,6 +261,8 @@ def main():
         batch_size=args.batch,
         shuffle=True,
         num_workers=nworkers,
+        pin_memory=pin_memory,
+        persistent_workers=persistent_workers,
     )
     val_loader = make_dataloader(
         ds_cfg,
@@ -258,6 +270,8 @@ def main():
         batch_size=args.batch,
         shuffle=False,
         num_workers=nworkers,
+        pin_memory=pin_memory,
+        persistent_workers=persistent_workers,
     )
 
     drop_aux_idx: list[int] = []
@@ -285,7 +299,7 @@ def main():
     optim = torch.optim.Adam(model.parameters(), lr=args.lr)
     sched = ReduceLROnPlateau(optim, mode="min", factor=0.5, patience=3)
 
-    scaler = torch.cuda.amp.GradScaler() if (use_cuda and args.amp) else None
+    scaler = torch.cuda.amp.GradScaler() if (device.type == "cuda" and args.amp) else None
 
     best_val = float("inf")
     best_acc = 0.0
@@ -327,11 +341,19 @@ def main():
             time_mask=args.time_mask,
             freq_mask=args.freq_mask,
             specaug_p=args.specaug_p,
+            amp=args.amp,
             scaler=scaler,
             clip_norm=(args.clip if args.clip and args.clip > 0 else None),
             drop_aux_idx=drop_aux_idx,
         )
-        va_loss, va_acc = evaluate(model, val_loader, criterion, device, drop_aux_idx=drop_aux_idx)
+        va_loss, va_acc = evaluate(
+            model,
+            val_loader,
+            criterion,
+            device,
+            drop_aux_idx=drop_aux_idx,
+            amp=args.amp,
+        )
         sched.step(va_loss)
         dt = time.time() - t0
 
@@ -373,8 +395,17 @@ def main():
             batch_size=args.batch,
             shuffle=False,
             num_workers=nworkers,
+            pin_memory=pin_memory,
+            persistent_workers=persistent_workers,
         )
-        te_loss, te_acc = evaluate(model, test_loader, criterion, device, drop_aux_idx=drop_aux_idx)
+        te_loss, te_acc = evaluate(
+            model,
+            test_loader,
+            criterion,
+            device,
+            drop_aux_idx=drop_aux_idx,
+            amp=args.amp,
+        )
         print(f"test  | loss {te_loss:.4f} acc {te_acc:.3f}")
     except Exception as e:
         # test split が未整備でも落ちないように
