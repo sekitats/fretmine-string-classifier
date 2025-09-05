@@ -1,3 +1,5 @@
+# Legacy experiment using deprecated Harmonic16 features
+
 PYTORCH_ENABLE_MPS_FALLBACK=1 \
 python -m src.train \
   --epochs 60 --early_stop_patience 8 \
