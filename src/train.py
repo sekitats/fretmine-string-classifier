@@ -213,6 +213,7 @@ def main():
 
     # Features / model
     ap.add_argument("--no_aux", action="store_true")
+    ap.add_argument("--dropout", type=float, default=ModelConfig().dropout, help="Dropout rate for model (0=OFF)")
 
     # SpecAug
     ap.add_argument("--no_specaug", action="store_true")
@@ -224,6 +225,8 @@ def main():
     ap.add_argument("--amp", action="store_true")
     ap.add_argument("--clip", type=float, default=0.0)  # 0=OFF
     ap.add_argument("--early_stop_patience", type=int, default=0)  # 0=OFF
+    ap.add_argument("--weight_decay", type=float, default=0.0, help="Weight decay (L2 regularization)")
+    ap.add_argument("--label_smoothing", type=float, default=0.0, help="Label smoothing for CE loss")
 
     def _parse_drop_aux(value: str) -> list[str]:
         groups: list[str] = []
@@ -308,7 +311,7 @@ def main():
     )
 
     # Model
-    model_cfg = ModelConfig()
+    model_cfg = ModelConfig(dropout=args.dropout)
     model = StringCNN(model_cfg, use_aux=use_aux).to(device)
 
     # Class weights（簡潔に：train_loader 1周でカウント）
@@ -321,8 +324,8 @@ def main():
     weights = (class_counts.sum() / class_counts).to(torch.float32)
     weights = (weights / weights.mean()).to(device)
 
-    criterion = nn.CrossEntropyLoss(weight=weights)
-    optim = torch.optim.Adam(model.parameters(), lr=args.lr)
+    criterion = nn.CrossEntropyLoss(weight=weights, label_smoothing=args.label_smoothing)
+    optim = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = ReduceLROnPlateau(optim, mode="min", factor=0.5, patience=3)
 
     scaler = torch.cuda.amp.GradScaler() if (device.type == "cuda" and args.amp) else None
