@@ -1,84 +1,42 @@
-# 特徴量抽出 仕様書（Aux Features）
+# Harmonic Feature Variants
 
-## 目的
+This document summarizes the auxiliary harmonic features used by the string classifier.
 
-弦ごとの音響的な違い（ユニゾン差など）を際立たせ、弦推論モデルの性能を向上させる。
-従来は **h1/h2 比のみ**だったが、より情報量を増やしてロバスト化する。
+## Legacy **HARM16** (deprecated)
 
----
+An earlier 16‑channel block built from six harmonic peaks was evaluated but
+ultimately abandoned due to poor downstream performance.  The project no longer
+uses this format and the remainder of this document focuses on the compact
+replacements.
 
-## 既存特徴量
+## Compact modes **HARM1/2/3**
 
-- **RMS**: フレーム全体の音量指標 (1 次元)
-- **Attack**: アタック検出強度 (1 次元)
+To reduce dimensionality, ratios of the first six harmonics are collapsed into small
+logarithmic descriptors.  Let
+`\mathrm{lnr}(x) = \mathrm{clip}(\ln(x), -3, 3)` and `\varepsilon` be a tiny constant.
 
----
+- **HARM1** (1 ch): `lnr((H1 + \varepsilon) / (H2 + \varepsilon))`
+- **HARM2** (2 ch): `HARM1` plus `lnr((H1 + H2 + \varepsilon)/(H3 + H4 + \varepsilon))`
+- **HARM3** (3 ch): `HARM2` plus `lnr((H1 + H3 + H5 + \varepsilon)/(H2 + H4 + H6 + \varepsilon))`
 
-## 新規追加候補
+Each log‑ratio is clipped to the range `[-3, 3]` before any subsequent z‑score
+normalization.
 
-### 1. 多調波特徴（Harmonic Features）
+## Integration in `build_aux_features`
 
-- **抽出方法**: f0 を基準に H1〜H6 のピークパワーを ±50c 窓で探索
-- **出力**
+`build_aux_features` concatenates the harmonic block with other auxiliaries in the
+following order: `[RMS(1), Attack(1), Harmonic, Spectral4, F0Dist6, Wound6, EQ5]`.
+The previous 39‑dimensional layout that used **HARM16** is obsolete.
 
-  - 倍音パワー: H1..H6 (6 次元)
-  - 正規化倍音パワー: Hnorm1..Hnorm6 (6 次元)
-  - 派生特徴:
+With compact harmonic modes the overall dimensionality becomes:
 
-    - h1_h2 = H1/H2 (1)
-    - h12_h34 = (H1+H2)/(H3+H4) (1)
-    - odd_even = (H1+H3+H5)/(H2+H4+H6) (1)
-    - log_h1_h2 = ln(H1/H2) (1)
-    - slope = log(Hk) vs k の回帰傾き (1)
+| Harmonic mode | Output dim |
+|---------------|------------|
+| `harm3`       | 26 |
+| `harm2`       | 25 |
+| `harm1`       | 24 |
 
-- **次元数**: 合計 16
-
----
-
-### 2. f0 ロック EQ 特徴（EQ Features）
-
-- **抽出方法**: f0 を基準に倍音帯ごとに平均パワーを算出（log + 正規化）
-
-  - H1 帯: 0.9–1.1 × f0
-  - H2 帯: 1.9–2.1 × f0
-  - H3 帯: 2.9–3.1 × f0
-  - H4–5 帯: 3.8–5.2 × f0
-  - H6–8 帯: 5.3–8.0 × f0
-
-- **出力**: 5 バンドパワー (5 次元)
-- **次元数**: 5
-
----
-
-### 3. ノイズ・安定化処理
-
-- **正規化**: 各フレーム内で合計パワー正規化
-- **z-score**: 過去 N 秒で平均・分散を更新し帯域ごとに標準化
-- **EMA 平滑化**: α=0.4〜0.7 で時間的になめらかに
-- **SNR ゲート**: ノイズフロア+10〜15 dB 未満のフレームは除外
-
----
-
-## 合計次元数（構成例）
-
-- **既存のみ**: 2 次元 (RMS, Attack)
-- **EQ 版追加**: 7 次元 (2 + 5)
-- **多調波版追加**: 18 次元 (2 + 16)
-- **併用（推奨）**: 23 次元 (2 + 16 + 5)
-
----
-
-## 実装方針
-
-- JS 側に `auxFeatures.ts` を新規ファイルとしてまとめる
-
-  - `computeHarmonicFeatures()`
-  - `computeEqFeatures()`
-
-- Python 側も同じ特徴量セットを実装して、再学習に備える
-
----
-
-👉 ステップとしては **EQ 版 (7 次元) を先に試す → 効果を確認 → 多調波版を追加して併用 (23 次元)** が推奨ルート。
-
----
+The harmonic mode is selected via a configuration flag (e.g.
+`AuxConfig.harmonic_mode` or an equivalent argument to
+`build_aux_features`).  Valid values are `"harm1"`, `"harm2"`, and
+`"harm3"`; the discontinued `"harm16"` option should not be used.
