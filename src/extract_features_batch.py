@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple
 from tqdm import tqdm
 import numpy as np
 
-from .features import extract_features
+from .feature_extractor import extract_features
 
 
 def read_manifest(manifest_path: pathlib.Path) -> List[Dict[str, str]]:

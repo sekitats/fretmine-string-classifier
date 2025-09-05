@@ -51,6 +51,60 @@ def compute_centroid_rolloff(
 
 #     return np.stack([cen_s, rol_s, cen_rel, rol_rel], axis=0).astype(np.float32)  # (4,T)
 
+def compute_power_spectrogram(
+    y: np.ndarray,
+    *,
+    n_fft: int,
+    hop_length: int,
+    win_length: int,
+    center: bool,
+    window: str = "hann",
+) -> np.ndarray:
+    """
+    STFTのパワースペクトログラムを返す: (K, T) float32
+    """
+    S = librosa.stft(
+        y=y,
+        n_fft=n_fft,
+        hop_length=hop_length,
+        win_length=win_length,
+        center=center,
+        window=window,
+    )
+    P = (np.abs(S) ** 2).astype(np.float32)
+    return P
+
+def compute_mel_spectrogram(
+    S_power: np.ndarray,
+    *,
+    sr: int,
+    n_mels: int,
+    fmin: float,
+    fmax: float,
+    top_db: float,
+    amin: float = 1e-10,
+    ref: float = 1.0,
+) -> np.ndarray:
+    """
+    Power→Mel(dB) に変換して返す: (n_mels, T) float32
+    ※ JS 側と整合させたい場合は amin/ref/top_db を固定して使う
+    """
+    K = S_power.shape[0]               # K = 1 + n_fft//2
+    n_fft = (K - 1) * 2
+    mel_fb = librosa.filters.mel(
+        sr=sr,
+        n_fft=n_fft,
+        n_mels=n_mels,
+        fmin=fmin,
+        fmax=fmax,
+        norm="slaney",
+    ).astype(np.float32)               # (n_mels, K)
+
+    S_mel = np.dot(mel_fb, S_power).astype(np.float32)   # (n_mels, T), power
+    S_mel = np.maximum(S_mel, amin).astype(np.float32)
+    mel_db = librosa.power_to_db(S_mel, ref=ref, top_db=top_db).astype(np.float32)
+    return mel_db
+
 def build_spectral4(
     S_power: np.ndarray,   # (K,) 単一フレームのスペクトル
     f0_hz: float,          # 単一フレームの f0

@@ -12,8 +12,9 @@ import librosa
 from src.features.eq import eq5_dispatch
 from src.features.f0_distance import f0_distance6_series
 
-from . import resample, spectral, f0 as f0_module
-from .features.builder import build_aux_features
+from src.features import spectral, f0 as f0_module
+from src.resample import ensure_mono_resampled
+from src.features.builder import build_aux_features
 # Optional: もし型を使うなら（存在しない環境でも動くよう try にする）
 try:
     from .features.builder import EqConfig, ZScoreStats  # type: ignore
@@ -104,7 +105,7 @@ def extract_features(
 
     # === 1) 读取 & リサンプル・モノラル化 ===
     y, sr = sf.read(str(wav_path), always_2d=False)
-    y, sr = resample.ensure_mono_resampled(y, sr, cfg.sample_rate)
+    y, sr = ensure_mono_resampled(y, sr, cfg.sample_rate)
 
     # === 2) f0 & voiced ===
     f0_series_hz, voiced_seq = _compute_f0_and_voiced(y, sr, fmin=cfg.f0_fmin, fmax=cfg.f0_fmax,
