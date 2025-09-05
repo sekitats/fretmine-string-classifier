@@ -63,7 +63,7 @@ python -m src.train \
   --time_mask 8 --freq_mask 8 --specaug_p 0.5
 ```
 
-### CPUで堅実に
+### CPU で堅実に
 
 ```bash
 python -m src.train \
@@ -77,7 +77,9 @@ python -m src.train \
 ## ステップ 4: バリデーション評価（レポート出力）
 
 ```
-python -m src.eval --report outputs/eval_report.txt
+python -m src.eval \
+  --ckpt outputs/best.ckpt \
+  --report outputs/eval_report.txt
 ```
 
 `outputs/eval_report.txt` が出力される。
