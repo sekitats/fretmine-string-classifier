@@ -15,6 +15,7 @@ from src.features.f0_distance import f0_distance6_series
 from src.features import spectral, f0 as f0_module
 from src.resample import ensure_mono_resampled
 from src.features.builder import build_aux_features
+from src.features.config import AuxConfig
 # Optional: もし型を使うなら（存在しない環境でも動くよう try にする）
 try:
     from .features.builder import EqConfig, ZScoreStats  # type: ignore
@@ -98,7 +99,7 @@ def extract_features(
     """
     オフライン学習用:
       - mel_db: (n_mels, T) float32
-      - aux:    (39, T)     float32
+      - aux:    (N, T)      float32  # N は harmonic_mode に依存
       - f0:     (T,)        float32
     """
     cfg = FeatureConfig.load(cfg_path)
@@ -161,11 +162,13 @@ def extract_features(
     # cfg.wound_strings は [false, false, false, true, true, true] など
     wound_6to1 = np.asarray(cfg.wound_strings, dtype=np.float32)  # (6,)
 
-    # === 7) (36, T) 構築：1フレームずつ builder を呼ぶ ===
+    # === 7) (N, T) 構築：1フレームずつ builder を呼ぶ ===
     aux_list: List[np.ndarray] = []
     eq5_5T = eq5_dispatch(S_power, f0_series_hz, voiced_seq, sr=sr, n_fft=cfg.n_fft)  # (5,T)
 
     f0dist6_6T = f0_distance6_series(f0_series_hz).T  # (6,T)
+
+    aux_cfg = AuxConfig()
 
     # 全系列（f0_series_hz, voiced_seq）は毎回渡す（内部で系列計算する想定）
     for t in range(T):
@@ -188,16 +191,16 @@ def extract_features(
             n_fft=cfg.n_fft,
             eq5_t=eq5_t,
             f0dist6_t=f0dist6_t,
-            rolloff_percent=0.85, 
-        )  # 期待: (39,) float32
+            cfg=aux_cfg,
+        )  # 期待: (24-26,) float32
         # 安全化
         aux_t = np.asarray(aux_t, dtype=np.float32).reshape(-1)
         aux_list.append(aux_t)
 
-    # (T, 39) -> (39, T)
-    aux_39_T = np.stack(aux_list, axis=0).T.astype(np.float32)
+    # (T, N) -> (N, T)
+    aux_N_T = np.stack(aux_list, axis=0).T.astype(np.float32)
 
-    return mel_db, aux_39_T, f0_series_hz
+    return mel_db, aux_N_T, f0_series_hz
 
 
 if __name__ == "__main__":

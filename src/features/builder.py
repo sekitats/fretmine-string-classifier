@@ -5,6 +5,7 @@ import numpy as np
 from .harmonic_compact import HarmonicCompactCfg, compute_harmonic_compact
 from .spectral import SpectralConfig, build_spectral4
 from .smoothing import SmoothConfig, smooth_series
+from .config import AuxConfig
 
 
 # 必要なら z-score 統計
@@ -27,22 +28,24 @@ def build_aux_features(
     n_fft: int,
     eq5_t: np.ndarray,  # (5,)
     f0dist6_t: np.ndarray,  # (6,)
-    rolloff_percent: float = 0.85,
-    harmonic_mode: str = "harm3",
+    cfg: AuxConfig = AuxConfig(),
 ) -> np.ndarray:
-    """
-    1フレームから26/25/24次元Aux特徴を組み立てる。
+    """組み立て済みAux特徴を返す。
+
+    Harmonicモードや平滑化などは ``cfg`` で制御する。
     順序: [RMS(1), Attack(1), Harmonic(1-3), Spectral4, F0Dist6, Wound6, EQ5]
     """
     # 基本
     rms = np.array([rms_val], dtype=np.float32)
     attack = np.array([attack_val], dtype=np.float32)
 
-    spec_cfg = SpectralConfig(sr=sr, n_fft=n_fft, rolloff_percent=rolloff_percent)
-    smooth_cfg = SmoothConfig()
+    spec_cfg = SpectralConfig(
+        sr=sr, n_fft=n_fft, rolloff_percent=cfg.rolloff_percent
+    )
+    smooth_cfg = SmoothConfig(mode=cfg.smooth, ema_alpha=cfg.ema_alpha)
 
     # Harmonic (compact)
-    harm_cfg = HarmonicCompactCfg(mode=harmonic_mode.upper())
+    harm_cfg = HarmonicCompactCfg(mode=cfg.harmonic_mode.upper())
     harm = compute_harmonic_compact(mag_power, f0_hz, sr, n_fft, cfg=harm_cfg)
 
     # Spectral4（centroid/rolloff + 相対版）
