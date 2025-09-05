@@ -81,6 +81,14 @@ def _compute_f0_and_voiced(
     voiced_seq = (f0 > 0.0).astype(np.float32)
     return f0, voiced_seq
 
+# --- 3点移動平均（端はedge複製）---
+def ma3(x: np.ndarray) -> np.ndarray:
+    if x.size == 0:
+        return x
+    xp = np.pad(x, (1, 1), mode="edge")
+    w = np.array([1/3, 1/3, 1/3], dtype=np.float32)
+    return np.convolve(xp, w, mode="valid").astype(np.float32)
+
 
 def extract_features(
     wav_path: str | pathlib.Path,
@@ -125,23 +133,28 @@ def extract_features(
     f0_series_hz = librosa.util.fix_length(f0_series_hz, size=T).astype(np.float32)
     voiced_seq = librosa.util.fix_length(voiced_seq, size=T).astype(np.float32)
 
-    # === 5) 波形ベース RMS/Attack （STFTと同一フレーミング）===
-    # librosa.feature.rms(y=...) は frame_length/hop_length/center を解釈してくれる
+    # === 5) 波形ベース RMS/Attack（STFTと同一フレーミング）===
+    # フレーミング条件(center, win, hop)を必ずJSと一致させる
     rms_seq = librosa.feature.rms(
         y=y,
         frame_length=cfg.win_length,
         hop_length=cfg.hop_length,
         center=cfg.center,
-    )[0].astype(np.float32)  # (T,)
-    rms_seq = librosa.util.fix_length(rms_seq, size=T).astype(np.float32)
+    )[0].astype(np.float32)                      # (T,)
+    # librosaのrmsがTと一致しているなら fix_length は不要（ズレるなら残す）
+    # rms_seq = librosa.util.fix_length(rms_seq, size=T).astype(np.float32)
 
-    # 先頭0詰めの差分（単純な Attack 指標）
+    T = rms_seq.shape[0]
+
+    # --- Attack = 正の半波整流した dRMS ---
     attack_seq = np.empty_like(rms_seq, dtype=np.float32)
     attack_seq[0] = 0.0
     if T > 1:
-        attack_seq[1:] = np.diff(rms_seq)
-    # 必要なら ReLU
-    # attack_seq = np.maximum(0.0, attack_seq)
+        dr = rms_seq[1:] - rms_seq[:-1]         # dRMS
+        attack_seq[1:] = np.maximum(0.0, dr)    # ← ReLU（負を潰す）
+
+    # --- 3点移動平均（端はedge複製）---
+    attack_smooth = ma3(attack_seq)  # (T,)
 
     # === 6) 巻弦フラグ（6->1） ===
     # cfg.wound_strings は [false, false, false, true, true, true] など
@@ -158,7 +171,7 @@ def extract_features(
         mag_power_t = S_power[:, t].astype(np.float32)  # (K,)
         f0_t = float(f0_series_hz[t])
         rms_t = float(rms_seq[t])
-        attack_t = float(attack_seq[t])
+        attack_t = float(attack_smooth[t])
         eq5_t = eq5_5T[:, t]  # (5,)
         f0dist6_t = f0dist6_6T[:, t]  # (6,)
 
