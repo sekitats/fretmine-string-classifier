@@ -244,8 +244,9 @@ if __name__ == "__main__":
         axes[2].set_ylabel("RMS/Attack")
         axes[2].legend()
 
-        axes[3].imshow(aux_features[2:18], aspect="auto", origin="lower", interpolation="none")
-        axes[3].set_ylabel("Harmonic16 (例)")
+        harm_len = aux_features.shape[0] - 23
+        axes[3].imshow(aux_features[2:2+harm_len], aspect="auto", origin="lower", interpolation="none")
+        axes[3].set_ylabel("Harmonic block")
         axes[3].set_xlabel("frames")
 
         plt.tight_layout()

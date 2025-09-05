@@ -16,15 +16,20 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from .dataset import DatasetConfig, make_dataloader
 from .model import StringCNN, ModelConfig
 
-AUX_GROUPS = {
-    "rms": list(range(0, 1)),
-    "attack": list(range(1, 2)),
-    "harm16": list(range(2, 18)),
-    "spec4": list(range(18, 22)),
-    "f0dist6": list(range(22, 28)),
-    "wound6": list(range(28, 34)),
-    "eq5": list(range(34, 39)),
-}
+HARMONIC_DIM = 3  # adjust if using harm1 or harm2 modes
+AUX_GROUP_NAMES = ("rms","attack","harm","spec4","f0dist6","wound6","eq5")
+
+def build_aux_groups(harmonic_dim: int) -> dict[str, list[int]]:
+    start = 0
+    groups: dict[str, list[int]] = {}
+    groups["rms"] = list(range(start, start+1)); start += 1
+    groups["attack"] = list(range(start, start+1)); start += 1
+    groups["harm"] = list(range(start, start+harmonic_dim)); start += harmonic_dim
+    groups["spec4"] = list(range(start, start+4)); start += 4
+    groups["f0dist6"] = list(range(start, start+6)); start += 6
+    groups["wound6"] = list(range(start, start+6)); start += 6
+    groups["eq5"] = list(range(start, start+5))
+    return groups
 
 
 # -----------------------------
@@ -236,7 +241,7 @@ def main():
             g = g.strip()
             if not g:
                 continue
-            if g not in AUX_GROUPS:
+            if g not in AUX_GROUP_NAMES:
                 raise argparse.ArgumentTypeError(f"Unknown aux group: {g}")
             groups.append(g)
         return groups
@@ -245,12 +250,14 @@ def main():
         "--drop_aux",
         type=_parse_drop_aux,
         default=[],
-        help="Comma-separated list of aux groups to drop (e.g. 'rms,attack,eq5')",
+        help="Comma-separated list of aux groups to drop (rms,attack,harm,spec4,f0dist6,wound6,eq5)",
     )
 
     args = ap.parse_args()
 
     set_seed(args.seed)
+
+    aux_groups = build_aux_groups(HARMONIC_DIM)
 
     out_root = pathlib.Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -269,10 +276,10 @@ def main():
 
     drop_aux_idx: list[int] = []
     for g in args.drop_aux:
-        drop_aux_idx.extend(AUX_GROUPS[g])
+        drop_aux_idx.extend(aux_groups[g])
     drop_aux_idx = sorted(set(drop_aux_idx))
 
-    total_aux = max(max(v) for v in AUX_GROUPS.values()) + 1
+    total_aux = sum(len(v) for v in aux_groups.values())
     use_aux = (not args.no_aux) and (len(drop_aux_idx) < total_aux)
     kept_idx = [i for i in range(total_aux) if i not in drop_aux_idx] if use_aux else []
 

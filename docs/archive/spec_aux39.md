@@ -1,3 +1,8 @@
+# [ARCHIVED] Legacy 39-dim auxiliary specification
+
+この文書は旧 Harmonic16 と 39 次元ベクトルの仕様を記録したアーカイブです。
+現行のコンパクト多調波モードについては `../harmonic_feature.md` を参照してください。
+
 # 全体ロードマップ（最短コース）
 
 **Phase 0: 温存 & スナップショット**
