@@ -2,7 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 
-from .harmonic import compute_harmonic16
+from .harmonic_compact import HarmonicCompactCfg, compute_harmonic_compact
 from .spectral import SpectralConfig, build_spectral4
 from .smoothing import SmoothConfig, smooth_series
 
@@ -10,8 +10,8 @@ from .smoothing import SmoothConfig, smooth_series
 # 必要なら z-score 統計
 @dataclass
 class ZScoreStats:
-    mean: np.ndarray  # shape = (39,)
-    std: np.ndarray  # shape = (39,)
+    mean: np.ndarray  # shape = (26,), (25,) or (24,)
+    std: np.ndarray  # shape = (26,), (25,) or (24,)
 
 
 def build_aux_features(
@@ -28,10 +28,11 @@ def build_aux_features(
     eq5_t: np.ndarray,  # (5,)
     f0dist6_t: np.ndarray,  # (6,)
     rolloff_percent: float = 0.85,
+    harmonic_mode: str = "harm3",
 ) -> np.ndarray:
     """
-    1フレームから39次元Aux特徴を組み立てる。
-    順序: [RMS(1), Attack(1), Harmonic16, Spectral4, F0Dist6, Wound6, EQ5]
+    1フレームから26/25/24次元Aux特徴を組み立てる。
+    順序: [RMS(1), Attack(1), Harmonic(1-3), Spectral4, F0Dist6, Wound6, EQ5]
     """
     # 基本
     rms = np.array([rms_val], dtype=np.float32)
@@ -40,8 +41,9 @@ def build_aux_features(
     spec_cfg = SpectralConfig(sr=sr, n_fft=n_fft, rolloff_percent=rolloff_percent)
     smooth_cfg = SmoothConfig()
 
-    # Harmonic16（f0基準）
-    harm16 = compute_harmonic16(mag_power, f0_hz, sr, n_fft)
+    # Harmonic (compact)
+    harm_cfg = HarmonicCompactCfg(mode=harmonic_mode.upper())
+    harm = compute_harmonic_compact(mag_power, f0_hz, sr, n_fft, cfg=harm_cfg)
 
     # Spectral4（centroid/rolloff + 相対版）
     spec4 = build_spectral4(
@@ -51,19 +53,19 @@ def build_aux_features(
         smooth_cfg=smooth_cfg,
     )
 
-    # 連結（39,）
+    # 連結（26/25/24,）
     feats = np.concatenate(
         [
             rms,
             attack,
-            harm16.astype(np.float32),  # (16,)
+            harm.astype(np.float32),  # (1/2/3,)
             spec4.astype(np.float32),  # (4,)
             f0dist6_t.astype(np.float32),  # (6,)
             wound_6to1.astype(np.float32),  # (6,)
             eq5_t.astype(np.float32),  # (5,)
         ],
         axis=0,
-    ).astype(np.float32)  # → (39,)
+    ).astype(np.float32)
 
     # 平滑化（median3 or EMA）
     feats = smooth_series(feats, cfg=smooth_cfg)
